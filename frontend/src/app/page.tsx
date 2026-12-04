@@ -12,166 +12,63 @@ import {
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { StockSignals, fetchStockSignals } from "@/lib/api";
+import { DataModeNotice } from "@/components/data-mode-notice";
+import Link from "next/link";
 import { WebSocketManager } from "@/lib/websocket";
 import { Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-
-interface StockUpdate {
-  symbol: string;
-  price?: number;
-  last_price?: number;
-  volume?: number;
-  timestamp?: string;
-  signal?: string;
-}
+import { useEffect, useState } from "react";
 
 export default function Home() {
-  const router = useRouter();
   const [stockSignals, setStockSignals] = useState<StockSignals>({
-    buy_signals: [],
-    sell_signals: [],
-    hold_signals: [],
+    data_mode: "mock", buy_signals: [], sell_signals: [], hold_signals: [],
   });
-  const [selectedSignal, setSelectedSignal] = useState<string>("all");
-  const [lastUpdate, setLastUpdate] = useState<string>("");
-  const [connectionError, setConnectionError] = useState<string>("");
-  const [wsManager] = useState(() => new WebSocketManager());
+  const [selectedSignal, setSelectedSignal] = useState("all");
+  const [lastUpdate, setLastUpdate] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
 
   useEffect(() => {
-    const loadStockSignals = async () => {
-      try {
-        const signals = await fetchStockSignals();
-        setStockSignals(signals);
-      } catch (error) {
-        console.error("Failed to fetch stock signals:", error);
-      }
-    };
-
-    loadStockSignals();
-
-    wsManager.onLiveDataUpdate = (data) => handleLiveDataUpdate(data);
-    wsManager.onSystemStatusUpdate = (status) =>
-      console.log("System status:", status);
-    wsManager.onConnectionError = (error) => setConnectionError(error);
-
-    return () => {
-      wsManager.disconnect();
-    };
-  }, [wsManager]);
-
-  const handleLiveDataUpdate = useCallback((data: any) => {
-    const now = new Date().toLocaleTimeString();
-
-    if (data.type === "initial_data") {
-      console.log(`[${now}] 📊 Received initial data`);
-      setStockSignals(data.data);
-      return;
-    }
-
-    if (data.type === "tick_update" && data.data) {
-      const tickData = data.data;
-      console.log(`[${now}] 🔄 Tick Update:`, {
-        symbol: tickData.symbol,
-        price: tickData.price || tickData.last_price,
-        volume: tickData.volume,
-      });
-
-      // Update state for single tick
-      setStockSignals((prevSignals) => {
-        const newSignals = { ...prevSignals };
-        let updated = false;
-
-        ["buy_signals", "sell_signals", "hold_signals"].forEach(
-          (signalType) => {
-            const signals = newSignals[signalType as keyof StockSignals];
-            if (!signals) return;
-
-            const stockIndex = signals.findIndex(
-              (s) => s.symbol === tickData.symbol
-            );
-            if (stockIndex !== -1) {
-              const currentStock = signals[stockIndex];
-              console.log(
-                `Updating ${currentStock.symbol} with new price: ${
-                  tickData.price || tickData.last_price
-                }`
-              );
-
-              signals[stockIndex] = {
-                ...currentStock,
-                close:
-                  tickData.price || tickData.last_price || currentStock.close,
-                volume: tickData.volume || currentStock.volume,
-                timestamp: tickData.timestamp || new Date().toISOString(),
-                signal: tickData.signal || currentStock.signal,
-                indicators: currentStock.indicators,
-              };
-              updated = true;
-            }
-          }
-        );
-
-        return updated ? newSignals : prevSignals;
-      });
-    }
-
-    if (data.type === "live_updates" && data.data) {
-      const updates = Array.isArray(data.data) ? data.data : [data.data];
-      console.log(
-        `[${now}] 📊 Batch Update - ${updates.length} stocks:`,
-        updates.map((stock: StockUpdate) => ({
-          symbol: stock.symbol,
-          price: stock.price || stock.last_price,
-          volume: stock.volume,
-        }))
-      );
-
-      // Update state for batch updates
-      setStockSignals((prevSignals) => {
-        const newSignals = { ...prevSignals };
-        let updated = false;
-
-        ["buy_signals", "sell_signals", "hold_signals"].forEach(
-          (signalType) => {
-            if (!newSignals[signalType as keyof StockSignals]) return;
-
-            const signals = newSignals[signalType as keyof StockSignals];
-            if (!signals) return;
-
-            // Process each update in the batch
-            updates.forEach((update: StockUpdate) => {
-              const stockIndex = signals.findIndex(
-                (s) => s.symbol === update.symbol
-              );
-              if (stockIndex !== -1) {
-                const currentStock = signals[stockIndex];
-                console.log(
-                  `Updating ${currentStock.symbol} with new price: ${
-                    update.price || update.last_price
-                  }`
-                );
-
-                signals[stockIndex] = {
-                  ...currentStock,
-                  close:
-                    update.price || update.last_price || currentStock.close,
-                  volume: update.volume || currentStock.volume,
-                  timestamp: update.timestamp || new Date().toISOString(),
-                  signal: (update.signal || currentStock.signal) as "BUY" | "SELL" | "HOLD",
-                  indicators: currentStock.indicators,
-                };
-                updated = true;
-              }
-            });
-          }
-        );
-
-        return updated ? newSignals : prevSignals;
-      });
-
+    const controller = new AbortController();
+    const showSignals = (signals: StockSignals) => {
+      setStockSignals(signals);
+      setLoading(false);
+      setLoadError("");
       setLastUpdate(new Date().toLocaleTimeString());
-    }
+    };
+    // Start the socket after the HTTP snapshot so an older fetch cannot overwrite ticks.
+    const manager = new WebSocketManager((message) => {
+      if (message.type === "initial_data") {
+        showSignals(message.data);
+        return;
+      }
+      const updates = message.type === "tick_update" ? [message.data] : message.data;
+      setStockSignals((previous) => {
+        const stocks = [...previous.buy_signals, ...previous.sell_signals, ...previous.hold_signals].map((stock) => {
+          const update = updates.find((item) => item.symbol === stock.symbol);
+          return update ? { ...stock, close: update.price, volume: update.volume, timestamp: update.timestamp, signal: update.signal } : stock;
+        });
+        return {
+          data_mode: message.data_mode,
+          buy_signals: stocks.filter((stock) => stock.signal === "BUY"),
+          sell_signals: stocks.filter((stock) => stock.signal === "SELL"),
+          hold_signals: stocks.filter((stock) => stock.signal === "HOLD"),
+        };
+      });
+      setLastUpdate(new Date().toLocaleTimeString());
+    }, setConnectionError);
+    fetchStockSignals(controller.signal).then(showSignals).catch(() => {
+      if (!controller.signal.aborted) {
+        setLoadError("Unable to load stocks. Check that the backend is running on port 8000, then refresh.");
+        setLoading(false);
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) manager.connect();
+    });
+    return () => {
+      controller.abort();
+      manager.disconnect();
+    };
   }, []);
 
   const getDisplayStocks = () => {
@@ -191,10 +88,6 @@ export default function Home() {
     }
   };
 
-  const handleRowClick = (symbol: string) => {
-    router.push(`/stock/${symbol}`);
-  };
-
   return (
     <main className="container mx-auto p-4">
       <Card>
@@ -206,6 +99,9 @@ export default function Home() {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
+            {lastUpdate && <DataModeNotice mode={stockSignals.data_mode} />}
+            {loading && <p role="status">Loading stock signals…</p>}
+            {loadError && <p role="alert" className="text-red-600">{loadError}</p>}
             {connectionError && (
               <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-md p-4 mb-4">
                 <p className="text-sm">{connectionError}</p>
@@ -215,7 +111,7 @@ export default function Home() {
               <ToggleGroup
                 type="single"
                 value={selectedSignal}
-                onValueChange={setSelectedSignal}
+                onValueChange={(value) => value && setSelectedSignal(value)}
               >
                 <ToggleGroupItem
                   value="buy"
@@ -266,14 +162,16 @@ export default function Home() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {!loading && !loadError && getDisplayStocks().length === 0 && (
+                    <TableRow><TableCell colSpan={8} className="text-center">No stocks match this signal.</TableCell></TableRow>
+                  )}
                   {getDisplayStocks().map((stock) => (
                     <TableRow
                       key={stock.symbol}
                       className="cursor-pointer hover:bg-gray-50"
-                      onClick={() => handleRowClick(stock.symbol)}
                     >
                       <TableCell className="font-medium">
-                        {stock.symbol}
+                        <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -297,11 +195,11 @@ export default function Home() {
                       <TableCell>
                         <div className="flex items-center space-x-1">
                           <span>{(stock.indicators?.rsi || 0).toFixed(1)}</span>
-                          {stock.indicators?.rsi_direction === "up" ? (
+                          {stock.indicators?.rsi_direction === "ASCENDING" ? (
                             <TrendingUp className="w-4 h-4 text-green-500" />
-                          ) : (
+                          ) : stock.indicators?.rsi_direction === "DESCENDING" ? (
                             <TrendingDown className="w-4 h-4 text-red-500" />
-                          )}
+                          ) : <Minus className="w-4 h-4 text-gray-500" />}
                         </div>
                       </TableCell>
                       <TableCell>

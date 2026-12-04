@@ -11,9 +11,10 @@ import {
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { HistoricalDataResponse, fetchStockHistory } from "@/lib/api";
-import { ArrowLeft, TrendingDown, TrendingUp } from "lucide-react";
+import { DataModeNotice } from "@/components/data-mode-notice";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 interface StockDetailViewProps {
   symbol: string;
@@ -26,34 +27,21 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadHistoricalData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      console.log(
-        "Fetching historical data for:",
-        symbol,
-        "period:",
-        selectedPeriod
-      );
-      const response = await fetchStockHistory(
-        symbol,
-        parseInt(selectedPeriod)
-      );
-      console.log("Received historical data:", response);
-      setHistoricalData(response);
-    } catch (error) {
-      console.error("Failed to fetch historical data:", error);
-      setError("Failed to load historical data. Please try again later.");
-      setHistoricalData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [symbol, selectedPeriod]);
-
   useEffect(() => {
-    loadHistoricalData();
-  }, [loadHistoricalData]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    fetchStockHistory(symbol, Number(selectedPeriod), controller.signal)
+      .then(setHistoricalData)
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) {
+          setError(error.message || "Failed to load historical data.");
+          setHistoricalData(null);
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [symbol, selectedPeriod]);
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -64,13 +52,9 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
     });
   };
 
-  const formatPrice = (price: string | number) => {
-    const numPrice = typeof price === "string" ? parseFloat(price) : price;
-    return numPrice.toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  };
+  const formatPrice = (price: number | null) => price === null ? "—" : price.toLocaleString("en-IN", {
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
 
   return (
     <main className="container mx-auto p-4">
@@ -117,6 +101,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
+            {historicalData && <DataModeNotice mode={historicalData.data_mode} />}
             {loading ? (
               <div className="text-center py-8">Loading historical data...</div>
             ) : error ? (
@@ -148,14 +133,8 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {historicalData.history.map((data, index) => {
-                      const nextData = historicalData.history[index + 1];
-                      const change = nextData
-                        ? ((parseFloat(data.close) -
-                            parseFloat(nextData.close)) /
-                            parseFloat(nextData.close)) *
-                          100
-                        : 0;
+                    {historicalData.history.map((data) => {
+                      const change = data.change_percent;
 
                       return (
                         <TableRow key={data.date}>
@@ -167,11 +146,11 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                           <TableCell>
                             <div
                               className={
-                                change >= 0 ? "text-green-600" : "text-red-600"
+                                (change ?? 0) >= 0 ? "text-green-600" : "text-red-600"
                               }
                             >
-                              {change >= 0 ? "+" : ""}
-                              {change.toFixed(2)}%
+                              {(change ?? 0) >= 0 ? "+" : ""}
+                              {change === null ? "—" : `${change.toFixed(2)}%`}
                             </div>
                           </TableCell>
                           <TableCell>
@@ -180,14 +159,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                           {data.indicators && (
                             <>
                               <TableCell>
-                                <div className="flex items-center space-x-1">
-                                  <span>{data.indicators.rsi.toFixed(1)}</span>
-                                  {data.indicators.rsi_direction === "up" ? (
-                                    <TrendingUp className="w-4 h-4 text-green-500" />
-                                  ) : (
-                                    <TrendingDown className="w-4 h-4 text-red-500" />
-                                  )}
-                                </div>
+                                {data.indicators.rsi?.toFixed(1) ?? "—"}
                               </TableCell>
                               <TableCell>
                                 ₹{formatPrice(data.indicators.ma_44)}

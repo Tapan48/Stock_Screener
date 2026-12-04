@@ -1,36 +1,22 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Stock Screener Frontend
 
-## Getting Started
-
-First, run the development server:
+Next.js 15 / React 19 / TypeScript. See the [root README](../README.md) for the full
+backend and frontend startup instructions.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install --frozen-lockfile
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000 with the API running on port 8000. Use pnpm 10 as pinned
+in `package.json`. Optional `NEXT_PUBLIC_API_URL` in `.env.local` sets the API origin;
+WebSocket connections use the same origin. Restart or rebuild after changing it.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The dashboard labels sample data, filters BUY/SELL/HOLD signals, and links to
+`/stock/[symbol]` for 30/60/90-day price and indicator history. Older
+`/stocks/[symbol]` URLs redirect to that route.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Checks: `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test:e2e`.
+Browser tests require `pnpm exec playwright install chromium` and a Python virtual
+environment; see the root README for details. Tests launch both servers, so ports
+13000/18000 must be free (normal development servers can keep running). `pnpm start` requires a successful production build.

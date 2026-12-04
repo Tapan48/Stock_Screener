@@ -1,43 +1,18 @@
-# Stock Screener for Mom's Portfolio
+# Stock Screener API
 
-## Setup Instructions
+See the [root README](../../README.md) for complete setup and verification.
 
-### 1. Install Dependencies
+Run the dashboard API from the repository root with your virtual environment active:
+
 ```bash
-pip install -r requirements.txt
+DATA_MODE=mock python backend/app/main.py
 ```
 
-### 2. Environment Variables
-Create a `.env` file in the `backend/app` directory with your Zerodha API credentials:
+Mock mode is the default and uses bundled instruments and deterministic sample data.
+No Kite credentials or generated CSV files are required. It listens on
+`http://127.0.0.1:8000`; `/docs` lists routes and `/health` reports the data mode.
 
-```env
-# Zerodha Kite Connect API Credentials
-API_KEY_TAPAN=your_api_key_here
-API_SECRET_TAPAN=your_api_secret_here
-ACCESS_TOKEN_TAPAN=your_access_token_here
-```
-
-### 3. Get API Credentials
-1. Go to [Zerodha Kite Connect](https://kite.trade/docs/connect/v3/)
-2. Create an application to get your API key and secret
-3. Generate an access token using the API
-4. Add them to the `.env` file
-
-### 4. Run the Application
-```bash
-python mom15stocks.py
-```
-
-## Features
-- Real-time stock monitoring
-- RSI, SMA, and Bollinger Bands indicators
-- Direction trend detection
-- Live WebSocket connection
-- Backtesting mode
-
-## Files
-- `mom15stocks.py` - Main application
-- `live_ticks.py` - Live tick monitoring
-- `requirements.txt` - Python dependencies
-- `.env` - Environment variables (create this)
-- `.gitignore` - Git ignore rules 
+Copy `.env.example` to `.env` only when configuring Kite. Live mode requires an
+explicit `DATA_MODE=live`, a valid API key/access token, and `instrument_tokens.csv`.
+See the root README for preparing the CSV. Live failures do not fall back to mock
+prices. The legacy `mom15stocks.py` and `live_ticks.py` scripts remain separate.

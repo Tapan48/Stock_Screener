@@ -1,195 +1,82 @@
+import { DataMode, Signal, StockSignals, WS_BASE_URL } from "./api";
+
+export interface StockUpdate {
+  symbol: string;
+  price: number;
+  volume: number;
+  timestamp: string;
+  signal: Signal;
+}
+export type StockMessage =
+  | { type: "initial_data"; data: StockSignals }
+  | { type: "tick_update"; data: StockUpdate; data_mode: DataMode }
+  | { type: "live_updates"; data: StockUpdate[]; data_mode: DataMode };
+
 export class WebSocketManager {
-  private liveSocket: WebSocket | null = null;
-  private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-  private reconnectInterval = 3000; // 3 seconds
-  private isConnecting = false;
-  private healthCheckInterval: NodeJS.Timeout | null = null;
+  private socket: WebSocket | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectionTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempts = 0;
+  private stopped = false;
 
-  public onLiveDataUpdate: ((data: any) => void) | null = null;
-  public onSystemStatusUpdate: ((status: any) => void) | null = null;
-  public onConnectionError: ((error: string) => void) | null = null;
+  constructor(
+    private onData: (data: StockMessage) => void,
+    private onError: (message: string) => void,
+  ) {}
 
-  constructor() {
-    this.connectWithHealthCheck();
-  }
-
-  private async checkBackendHealth(): Promise<boolean> {
-    try {
-      const response = await fetch("http://localhost:8000/health");
-      return response.ok;
-    } catch (error) {
-      console.warn("Backend health check failed:", error);
-      return false;
-    }
-  }
-
-  private async connectWithHealthCheck() {
-    if (this.isConnecting) {
-      return;
-    }
-
-    this.isConnecting = true;
-
-    try {
-      // Check if backend is available first
-      const isHealthy = await this.checkBackendHealth();
-      if (!isHealthy) {
-        throw new Error("Backend server is not responding");
-      }
-
-      await this.connectLiveSocket();
-
-      // Start periodic health checks
-      if (this.healthCheckInterval) {
-        clearInterval(this.healthCheckInterval);
-      }
-      this.healthCheckInterval = setInterval(async () => {
-        const isHealthy = await this.checkBackendHealth();
-        if (!isHealthy && this.liveSocket) {
-          console.warn("Backend health check failed, reconnecting...");
-          this.reconnect();
-        }
-      }, 30000); // Check every 30 seconds
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to connect to backend";
-      console.warn("Connection attempt failed:", errorMessage);
-
-      if (this.onConnectionError) {
-        this.onConnectionError(errorMessage);
-      }
-
-      // Try to reconnect if we haven't exceeded the limit
-      if (this.reconnectAttempts < this.maxReconnectAttempts) {
-        const delay =
-          this.reconnectInterval * Math.pow(2, this.reconnectAttempts);
-        console.log(
-          `Attempting to reconnect in ${delay / 1000} seconds... (${
-            this.reconnectAttempts + 1
-          }/${this.maxReconnectAttempts})`
-        );
-
-        setTimeout(() => {
-          this.reconnectAttempts++;
-          this.connectWithHealthCheck();
-        }, delay);
-      } else {
-        console.error("Max reconnection attempts reached");
-      }
-    } finally {
-      this.isConnecting = false;
-    }
-  }
-
-  private async connectLiveSocket(): Promise<void> {
-    return new Promise((resolve, reject) => {
+  public connect() {
+    if (this.stopped || this.socket) return;
+    const socket = new WebSocket(`${WS_BASE_URL}/ws/live`);
+    this.socket = socket;
+    this.connectionTimer = setTimeout(() => socket.close(), 5000);
+    socket.onopen = () => {
+      this.clearConnectionTimer();
+      this.attempts = 0;
+      this.onError("");
+    };
+    socket.onmessage = (event) => {
       try {
-        this.liveSocket = new WebSocket("ws://localhost:8000/ws/live");
-
-        this.liveSocket.onopen = () => {
-          console.log("WebSocket connected successfully");
-          this.reconnectAttempts = 0;
-          if (this.onConnectionError) {
-            this.onConnectionError(""); // Clear any error message
-          }
-          resolve();
-        };
-
-        this.liveSocket.onmessage = (event) => {
-          try {
-            const data = JSON.parse(event.data);
-            switch (data.type) {
-              case "connection":
-                console.log("Live data connection:", data.message);
-                break;
-              case "tick_update":
-              case "initial_data":
-              case "live_updates":
-                if (this.onLiveDataUpdate) {
-                  this.onLiveDataUpdate(data);
-                }
-                break;
-              case "system_status":
-                if (this.onSystemStatusUpdate) {
-                  this.onSystemStatusUpdate(data.data);
-                }
-                break;
-              case "pong":
-                break;
-              default:
-                console.log("Unknown message type:", data.type);
-            }
-          } catch (error) {
-            console.warn("Error parsing WebSocket message:", error);
-          }
-        };
-
-        this.liveSocket.onclose = (event) => {
-          const reason = event.reason || "Connection closed";
-          console.warn("WebSocket connection closed:", reason);
-          this.reconnect();
-        };
-
-        this.liveSocket.onerror = () => {
-          const error = "WebSocket connection failed";
-          console.warn(error);
-          reject(new Error(error));
-        };
-
-        // Set a connection timeout
-        setTimeout(() => {
-          if (this.liveSocket?.readyState !== WebSocket.OPEN) {
-            reject(new Error("WebSocket connection timeout"));
-          }
-        }, 5000);
-      } catch (error) {
-        reject(error);
+        const message = JSON.parse(event.data);
+        if (["initial_data", "tick_update", "live_updates"].includes(message.type)) {
+          this.onData(message as StockMessage);
+        }
+      } catch {
+        this.onError("Unable to read stock updates. Refresh to reconnect.");
       }
-    });
+    };
+    socket.onerror = () => this.onError("Stock update connection unavailable. Retrying…");
+    socket.onclose = () => {
+      this.clearConnectionTimer();
+      this.socket = null;
+      if (this.stopped) return;
+      if (this.attempts >= 5) {
+        this.onError("Unable to reconnect. Check the backend and refresh this page.");
+        return;
+      }
+      this.onError("Stock update connection lost. Reconnecting…");
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        this.connect();
+      }, 1000 * 2 ** this.attempts++);
+    };
   }
 
-  private reconnect() {
-    if (this.reconnectAttempts < this.maxReconnectAttempts) {
-      const delay =
-        this.reconnectInterval * Math.pow(2, this.reconnectAttempts);
-      console.log(
-        `Reconnecting in ${delay / 1000} seconds... (${
-          this.reconnectAttempts + 1
-        }/${this.maxReconnectAttempts})`
-      );
-
-      if (this.onConnectionError) {
-        this.onConnectionError(
-          `Connection lost. Reconnecting... (${this.reconnectAttempts + 1}/${
-            this.maxReconnectAttempts
-          })`
-        );
-      }
-
-      setTimeout(() => {
-        this.reconnectAttempts++;
-        this.connectWithHealthCheck();
-      }, delay);
-    } else {
-      const error =
-        "Max WebSocket reconnect attempts reached. Please refresh the page.";
-      console.error(error);
-      if (this.onConnectionError) {
-        this.onConnectionError(error);
-      }
-    }
+  private clearConnectionTimer() {
+    if (this.connectionTimer) clearTimeout(this.connectionTimer);
+    this.connectionTimer = null;
   }
 
   public disconnect() {
-    if (this.healthCheckInterval) {
-      clearInterval(this.healthCheckInterval);
-      this.healthCheckInterval = null;
-    }
-
-    if (this.liveSocket) {
-      this.liveSocket.close();
-      this.liveSocket = null;
+    this.stopped = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.clearConnectionTimer();
+    if (this.socket) {
+      this.socket.onopen = null;
+      this.socket.onmessage = null;
+      this.socket.onerror = null;
+      this.socket.onclose = null;
+      this.socket.close();
+      this.socket = null;
     }
   }
 }

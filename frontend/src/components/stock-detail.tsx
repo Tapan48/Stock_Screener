@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StockData } from "@/lib/api";
-import { History, TrendingDown, TrendingUp } from "lucide-react";
+import { History, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 interface StockDetailProps {
@@ -97,11 +97,11 @@ export function StockDetail({ stock, isOpen, onClose }: StockDetailProps) {
                     <span className="font-medium">
                       {stock.indicators.rsi.toFixed(1)}
                     </span>
-                    {stock.indicators.rsi_direction === "up" ? (
+                    {stock.indicators.rsi_direction === "ASCENDING" ? (
                       <TrendingUp className="w-4 h-4 text-green-500" />
-                    ) : (
+                    ) : stock.indicators.rsi_direction === "DESCENDING" ? (
                       <TrendingDown className="w-4 h-4 text-red-500" />
-                    )}
+                    ) : <Minus className="w-4 h-4 text-gray-500" />}
                   </div>
                 </div>
                 <div className="flex justify-between items-center">
@@ -110,11 +110,11 @@ export function StockDetail({ stock, isOpen, onClose }: StockDetailProps) {
                     <span className="font-medium">
                       ₹{stock.indicators.ma_44.toLocaleString("en-IN")}
                     </span>
-                    {stock.indicators.ma_44_direction === "up" ? (
+                    {stock.indicators.ma_44_direction === "ASCENDING" ? (
                       <TrendingUp className="w-4 h-4 text-green-500" />
-                    ) : (
+                    ) : stock.indicators.ma_44_direction === "DESCENDING" ? (
                       <TrendingDown className="w-4 h-4 text-red-500" />
-                    )}
+                    ) : <Minus className="w-4 h-4 text-gray-500" />}
                   </div>
                 </div>
                 <div className="flex justify-between items-center">
@@ -123,11 +123,11 @@ export function StockDetail({ stock, isOpen, onClose }: StockDetailProps) {
                     <span className="font-medium">
                       ₹{stock.indicators.bb_upper.toLocaleString("en-IN")}
                     </span>
-                    {stock.indicators.bb_upper_direction === "up" ? (
+                    {stock.indicators.bb_upper_direction === "ASCENDING" ? (
                       <TrendingUp className="w-4 h-4 text-green-500" />
-                    ) : (
+                    ) : stock.indicators.bb_upper_direction === "DESCENDING" ? (
                       <TrendingDown className="w-4 h-4 text-red-500" />
-                    )}
+                    ) : <Minus className="w-4 h-4 text-gray-500" />}
                   </div>
                 </div>
                 <div className="flex justify-between items-center">
@@ -136,11 +136,11 @@ export function StockDetail({ stock, isOpen, onClose }: StockDetailProps) {
                     <span className="font-medium">
                       ₹{stock.indicators.bb_lower.toLocaleString("en-IN")}
                     </span>
-                    {stock.indicators.bb_lower_direction === "up" ? (
+                    {stock.indicators.bb_lower_direction === "ASCENDING" ? (
                       <TrendingUp className="w-4 h-4 text-green-500" />
-                    ) : (
+                    ) : stock.indicators.bb_lower_direction === "DESCENDING" ? (
                       <TrendingDown className="w-4 h-4 text-red-500" />
-                    )}
+                    ) : <Minus className="w-4 h-4 text-gray-500" />}
                   </div>
                 </div>
               </div>

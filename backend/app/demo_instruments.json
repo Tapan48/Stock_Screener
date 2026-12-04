@@ -1,0 +1,52 @@
+[
+  {
+    "instrument_token": 341249,
+    "tradingsymbol": "HDFCBANK",
+    "name": "HDFC BANK"
+  },
+  {
+    "instrument_token": 356865,
+    "tradingsymbol": "HINDUNILVR",
+    "name": "HINDUSTAN UNILEVER"
+  },
+  {
+    "instrument_token": 408065,
+    "tradingsymbol": "INFY",
+    "name": "INFOSYS"
+  },
+  {
+    "instrument_token": 424961,
+    "tradingsymbol": "ITC",
+    "name": "ITC"
+  },
+  {
+    "instrument_token": 738561,
+    "tradingsymbol": "RELIANCE",
+    "name": "RELIANCE INDUSTRIES"
+  },
+  {
+    "instrument_token": 779521,
+    "tradingsymbol": "SBIN",
+    "name": "STATE BANK OF INDIA"
+  },
+  {
+    "instrument_token": 1270529,
+    "tradingsymbol": "ICICIBANK",
+    "name": "ICICI BANK"
+  },
+  {
+    "instrument_token": 1510401,
+    "tradingsymbol": "AXISBANK",
+    "name": "AXIS BANK"
+  },
+  {
+    "instrument_token": 2714625,
+    "tradingsymbol": "BHARTIARTL",
+    "name": "BHARTI AIRTEL"
+  },
+  {
+    "instrument_token": 2953217,
+    "tradingsymbol": "TCS",
+    "name": "TATA CONSULTANCY SERV LT"
+  }
+]

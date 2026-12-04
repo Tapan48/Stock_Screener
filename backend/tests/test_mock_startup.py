@@ -1,0 +1,148 @@
+"""Offline acceptance tests: startup, contracts, history and WebSocket lifecycle."""
+import asyncio
+import importlib
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+sys.path.insert(0, str(APP_DIR))
+
+
+class MockStartupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Ignore any real credentials on the developer's machine.
+        cls.environment = patch.dict(os.environ, {
+            "DATA_MODE": "mock", "API_KEY_TAPAN": "test-key", "ACCESS_TOKEN_TAPAN": "test-token",
+        })
+        cls.environment.start()
+        # A successful startup must not open an outbound network connection.
+        cls.network = patch.object(socket.socket, "connect", side_effect=AssertionError("Unexpected network access"))
+        cls.network.start()
+        with patch("pandas.read_csv", side_effect=AssertionError("Mock startup must not need generated CSV files")):
+            cls.main = importlib.import_module("main")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.network.stop()
+        cls.environment.stop()
+
+    def setUp(self):
+        self.client = TestClient(self.main.app)
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+
+    def test_health_and_signal_filters(self):
+        status = self.client.get("/health").json()
+        self.assertEqual(status["data_mode"], "mock")
+        self.assertFalse(status["zerodha_connected"])
+        self.assertEqual(status["stocks_monitored"], 10)
+        self.assertIsNone(self.main.kite)
+        self.assertIsNone(self.main.kws)
+        response = self.client.get("/api/stocks/signals")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["data_mode"], "mock")
+        symbols = []
+        for signal in ("BUY", "SELL", "HOLD"):
+            stocks = data[f"{signal.lower()}_signals"]
+            self.assertTrue(stocks, f"Demo should exercise {signal} filter")
+            for stock in stocks:
+                symbols.append(stock["symbol"])
+                self.assertEqual(stock["signal"], signal)
+                self.assertIsInstance(stock["close"], (int, float))
+                self.assertIn(stock["indicators"]["rsi_direction"], ["ASCENDING", "DESCENDING", "CONSTANT"])
+        self.assertEqual(len(set(symbols)), 10)
+        self.assertEqual(len(symbols), 10)
+
+    def test_history_contract_and_periods(self):
+        for days in (30, 60, 90, 100):
+            response = self.client.get(f"/api/stocks/INFY/history?days={days}")
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual(data["data_mode"], "mock")
+            self.assertEqual(len(data["history"]), days)
+            dates = [row["date"] for row in data["history"]]
+            self.assertEqual(dates, sorted(dates, reverse=True))
+            for row in data["history"]:
+                for key in ("open", "high", "low", "close"):
+                    self.assertIsInstance(row[key], (int, float))
+                self.assertGreaterEqual(row["high"], max(row["open"], row["close"]))
+                self.assertLessEqual(row["low"], min(row["open"], row["close"]))
+                self.assertIsInstance(row["volume"], int)
+                for value in row["indicators"].values():
+                    self.assertIsInstance(value, (int, float))
+            latest, previous = data["history"][:2]
+            self.assertAlmostEqual(latest["change_percent"], (latest["close"] / previous["close"] - 1) * 100)
+
+    def test_errors_and_static_route(self):
+        self.assertEqual(self.client.get("/api/stocks/UNKNOWN").status_code, 404)
+        self.assertEqual(self.client.get("/api/stocks/UNKNOWN/history").status_code, 404)
+        for days in (0, -1, 101, "invalid"):
+            self.assertEqual(self.client.get(f"/api/stocks/INFY/history?days={days}").status_code, 422)
+        popular = self.client.get("/api/stocks/popular").json()
+        self.assertIn("stocks", popular)
+        self.assertEqual(popular["data_mode"], "mock")
+        holdings = self.client.get("/api/stocks/holdings").json()
+        self.assertEqual(len(holdings["holdings"]), 3)
+        self.assertEqual(holdings["data_mode"], "mock")
+
+    def test_websocket_snapshot_and_disconnect(self):
+        with self.client.websocket_connect("/ws/live") as ws:
+            initial = ws.receive_json()
+            self.assertEqual(initial["type"], "initial_data")
+            self.assertEqual(initial["data"]["data_mode"], "mock")
+            snapshot = initial["data"]
+            rest = self.client.get("/api/stocks/signals").json()
+            for group in ("buy_signals", "sell_signals", "hold_signals"):
+                self.assertEqual([s["symbol"] for s in snapshot[group]], [s["symbol"] for s in rest[group]])
+            self.assertTrue(self.client.get("/health").json()["websocket_active"])
+        self.assertEqual(self.main.manager.active_connections, [])
+
+    def test_repeatable_initialization(self):
+        before = self.client.get("/api/stocks/INFY/history?days=90").json()
+        self.main.initialize_stock_data()
+        self.assertEqual(before, self.client.get("/api/stocks/INFY/history?days=90").json())
+        self.assertEqual(len(self.main.buy_stocks_list), 7)
+
+    def test_live_history_failure_does_not_generate_mock_prices(self):
+        with patch.object(self.main, "kite") as kite, patch.object(self.main, "generate_mock_historical_data") as mock:
+            kite.historical_data.side_effect = RuntimeError("Unavailable")
+            with self.assertRaisesRegex(RuntimeError, "Unable to fetch live history"):
+                self.main.fetch_historical_data_for_stocks(self.main.buy_stocks_list[:1], "BUY")
+            mock.assert_not_called()
+
+    def test_periodic_snapshot_never_overwrites_live_ticks(self):
+        async def one_cycle(mode):
+            with patch.object(self.main, "DATA_MODE", mode), \
+                 patch.object(self.main.manager, "active_connections", [object()]), \
+                 patch.object(self.main.manager, "broadcast", new_callable=AsyncMock) as broadcast, \
+                 patch.object(self.main.asyncio, "sleep", side_effect=asyncio.CancelledError):
+                with self.assertRaises(asyncio.CancelledError):
+                    await self.main.broadcast_live_updates()
+                if mode == "live":
+                    broadcast.assert_not_called()
+                else:
+                    broadcast.assert_awaited_once()
+        asyncio.run(one_cycle("live"))
+        asyncio.run(one_cycle("mock"))
+
+    def test_invalid_mode_and_missing_live_credentials_fail_clearly(self):
+        for mode, message in (("invalid", "DATA_MODE must be"), ("live", "Live mode requires")):
+            env = {**os.environ, "DATA_MODE": mode, "API_KEY_TAPAN": "", "ACCESS_TOKEN_TAPAN": ""}
+            result = subprocess.run([sys.executable, "-c", "import main"], cwd=APP_DIR, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

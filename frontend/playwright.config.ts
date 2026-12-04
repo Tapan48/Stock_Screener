@@ -1,0 +1,29 @@
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests",
+  fullyParallel: false,
+  workers: 1,
+  use: {
+    baseURL: "http://127.0.0.1:13000",
+    browserName: "chromium",
+    screenshot: "only-on-failure",
+    trace: "retain-on-failure",
+  },
+  webServer: [
+    {
+      command: `${process.env.BACKEND_PYTHON || "../.venv/bin/python"} -m uvicorn main:app --app-dir ../backend/app --host 127.0.0.1 --port 18000`,
+      url: "http://127.0.0.1:18000/health",
+      env: { DATA_MODE: "mock" },
+      reuseExistingServer: false,
+      timeout: 60000,
+    },
+    {
+      command: "npm run dev -- --hostname 127.0.0.1 --port 13000",
+      url: "http://127.0.0.1:13000",
+      env: { NEXT_PUBLIC_API_URL: "http://127.0.0.1:18000", NEXT_TELEMETRY_DISABLED: "1", NEXT_DIST_DIR: ".next-e2e" },
+      reuseExistingServer: false,
+      timeout: 60000,
+    },
+  ],
+});
