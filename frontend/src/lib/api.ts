@@ -23,6 +23,10 @@ export interface StockData {
   timestamp: string;
   signal: Signal;
   source: StockSource;
+  // Holdings only.
+  quantity?: number | null;
+  average_price?: number | null;
+  previous_close?: number | null;
   indicators: IndicatorValues & {
     rsi_direction: Direction;
     ma_44_direction: Direction;
