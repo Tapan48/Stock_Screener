@@ -95,6 +95,28 @@ auth = KiteSession(
     callback_url=os.getenv("KITE_REDIRECT_URL", "http://localhost:8000/api/auth/kite/callback"),
 )
 
+# Sample positions; each average is the symbol's starting mock price, so demo P&L is repeatable.
+MOCK_POSITIONS = {"SBIN": (20, 500.0), "RELIANCE": (5, 1000.0), "HDFCBANK": (10, 500.0)}
+
+
+def position(holding):
+    """Shares owned (T1 shares are bought but not yet settled; Kite counts them) and average cost."""
+    return {
+        "quantity": int(holding.get("quantity") or 0) + int(holding.get("t1_quantity") or 0),
+        "average_price": float(holding.get("average_price") or 0),
+    }
+
+
+def position_fields(stock, token):
+    """Position data for a holding's signal; previous_close drives today's P&L."""
+    history = historical_data[token]
+    return {
+        "quantity": stock.get("quantity"),
+        "average_price": stock.get("average_price"),
+        "previous_close": float(history.iloc[-2]["close"]) if len(history) > 1 else None,
+    }
+
+
 def load_sell_stocks_from_holdings():
     """Load sell stocks from kite.holdings()"""
     global sell_stocks_list
@@ -144,7 +166,8 @@ def load_sell_stocks_from_holdings():
                             holdings_stocks.append({
                                 "tradingsymbol": symbol,
                                 "instrument_token": stock_data["instrument_token"],
-                                "name": stock_data["name"]
+                                "name": stock_data["name"],
+                                **position(holding),
                             })
                             print(f"✅ Found {symbol} in instrument tokens CSV")
                         else:
@@ -162,7 +185,8 @@ def load_sell_stocks_from_holdings():
                                 holdings_stocks.append({
                                     "tradingsymbol": symbol,
                                     "instrument_token": found_instrument.get('instrument_token'),
-                                    "name": name
+                                    "name": name,
+                                    **position(holding),
                                 })
                                 print(f"✅ Found {symbol} via Kite API ({exchange})")
                             else:
@@ -171,7 +195,10 @@ def load_sell_stocks_from_holdings():
             sell_stocks_list = holdings_stocks
             print(f"Loaded {len(sell_stocks_list)} stocks from holdings for SELL signals")
         else:
-            sell_stocks_list = df[df["tradingsymbol"].isin(["SBIN", "RELIANCE", "HDFCBANK"])].to_dict("records")
+            sell_stocks_list = [
+                {**stock, "quantity": MOCK_POSITIONS[stock["tradingsymbol"]][0], "average_price": MOCK_POSITIONS[stock["tradingsymbol"]][1]}
+                for stock in df[df["tradingsymbol"].isin(MOCK_POSITIONS)].to_dict("records")
+            ]
     except TokenException:
         raise
     except Exception as exc:
@@ -331,6 +358,10 @@ class StockSignal(BaseModel):
     source: Literal["holding", "watchlist"]
     indicators: StockIndicator
     timestamp: Optional[str] = None
+    # Holdings only.
+    quantity: Optional[int] = None
+    average_price: Optional[float] = None
+    previous_close: Optional[float] = None
 
 class StockSignalsResponse(BaseModel):
     data_mode: Literal["mock", "live"] = DATA_MODE
@@ -572,6 +603,7 @@ def get_stock_signals():
                 volume=latest.get("volume", 0),
                 signal=signal,
                 source="holding",
+                **position_fields(stock, token),
                 indicators=StockIndicator(
                     rsi=latest["rsi"],
                     rsi_direction=directions.get("rsi_direction", "CONSTANT"),
@@ -666,6 +698,7 @@ async def get_holdings_stocks():
                 volume=indicator_data.get("volume", 0),
                 signal=signal_result,  # signal_result is already a string
                 source="holding",
+                **position_fields(stock, token),
                 indicators=stock_indicator,
                 timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             )
