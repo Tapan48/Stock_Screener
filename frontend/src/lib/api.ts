@@ -5,6 +5,7 @@ export const WS_BASE_URL = API_BASE_URL.replace(/^http/, "ws");
 
 export type DataMode = "mock" | "live";
 export type Signal = "BUY" | "SELL" | "HOLD";
+export type StockSource = "holding" | "watchlist";
 export type Direction = "ASCENDING" | "DESCENDING" | "CONSTANT" | "INSUFFICIENT_DATA";
 export interface IndicatorValues {
   rsi: number;
@@ -21,6 +22,7 @@ export interface StockData {
   volume: number;
   timestamp: string;
   signal: Signal;
+  source: StockSource;
   indicators: IndicatorValues & {
     rsi_direction: Direction;
     ma_44_direction: Direction;

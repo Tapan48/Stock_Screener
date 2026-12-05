@@ -1,20 +1,20 @@
 import { expect, test } from "@playwright/test";
 
-test("offline dashboard, signal filters, history periods and socket cleanup", async ({ page, request }) => {
+test("offline dashboard, holdings and watchlist sections, history periods and socket cleanup", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await expect(page.getByText("Sample data · Demo prices and holdings.", { exact: false })).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(10);
-  for (const signal of ["Buy", "Sell", "Hold"]) {
-    await page.getByRole("radio", { name: new RegExp(`^${signal} Signals`) }).click();
-    await expect(page.locator("tbody tr").first()).toBeVisible();
-    const badges = await page.locator("tbody tr td:nth-child(2)").allTextContents();
-    expect(badges.length).toBeGreaterThan(0);
-    expect(badges.every((text) => text === signal.toUpperCase())).toBe(true);
-  }
-  await page.getByRole("radio", { name: /^All Signals/ }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(10);
+  // Holdings and watchlist render as separate sections, each ordered by its most actionable signal.
+  const holdings = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: "My holdings (3)" }) });
+  const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: "Watchlist (7)" }) });
+  await expect(holdings.locator("tbody tr")).toHaveCount(3);
+  await expect(watchlist.locator("tbody tr")).toHaveCount(7);
+  await expect(holdings.locator("tbody tr").first()).toContainText("SBIN");
+  await expect(holdings.locator("tbody tr").first().locator("td").nth(1)).toHaveText("SELL");
+  await expect(watchlist.locator("tbody tr").first()).toContainText("INFY");
+  await expect(watchlist.locator("tbody tr").first().locator("td").nth(1)).toHaveText("BUY");
   await expect.poll(async () => (await (await request.get("http://127.0.0.1:18000/health")).json()).websocket_active).toBe(true);
   await page.getByRole("link", { name: "INFY", exact: true }).click();
   await expect(page.getByText("INFY Historical Data", { exact: true })).toBeVisible();

@@ -10,8 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { StockSignals, fetchStockSignals } from "@/lib/api";
+import { Signal, StockData, StockSignals, StockSource, fetchStockSignals } from "@/lib/api";
 import { useKiteStatusUpdate } from "@/components/kite-connection";
 import { DataModeNotice } from "@/components/data-mode-notice";
 import Link from "next/link";
@@ -24,7 +23,6 @@ export default function Home() {
   const [stockSignals, setStockSignals] = useState<StockSignals>({
     data_mode: "mock", buy_signals: [], sell_signals: [], hold_signals: [],
   });
-  const [selectedSignal, setSelectedSignal] = useState("all");
   const [lastUpdate, setLastUpdate] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -77,25 +75,15 @@ export default function Home() {
     };
   }, [updateKiteStatus]);
 
-  const getDisplayStocks = () => {
-    switch (selectedSignal) {
-      case "buy":
-        return stockSignals.buy_signals;
-      case "sell":
-        return stockSignals.sell_signals;
-      case "hold":
-        return stockSignals.hold_signals;
-      default:
-        return [
-          ...stockSignals.buy_signals,
-          ...stockSignals.sell_signals,
-          ...stockSignals.hold_signals,
-        ];
-    }
-  };
+  const allStocks = [
+    ...stockSignals.buy_signals,
+    ...stockSignals.sell_signals,
+    ...stockSignals.hold_signals,
+  ];
+  const showTables = !loading && !loadError;
 
   return (
-    <main className="container mx-auto p-4">
+    <main className="container mx-auto p-4 space-y-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="text-2xl font-bold">Stock Signals</CardTitle>
@@ -109,129 +97,105 @@ export default function Home() {
             {loading && <p role="status">Loading stock signals…</p>}
             {loadError && <p role="alert" className="text-red-600">{loadError}</p>}
             {connectionError && (
-              <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-md p-4 mb-4">
+              <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-md p-4">
                 <p className="text-sm">{connectionError}</p>
               </div>
             )}
-            <div className="flex justify-between items-center">
-              <ToggleGroup
-                type="single"
-                value={selectedSignal}
-                onValueChange={(value) => value && setSelectedSignal(value)}
-              >
-                <ToggleGroupItem
-                  value="buy"
-                  className="px-6 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
-                >
-                  <TrendingUp className="w-4 h-4 mr-2 group-data-[state=on]:text-blue-800" />
-                  Buy Signals ({stockSignals.buy_signals?.length || 0})
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="sell"
-                  className="px-6 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
-                >
-                  <TrendingDown className="w-4 h-4 mr-2 group-data-[state=on]:text-blue-800" />
-                  Sell Signals ({stockSignals.sell_signals?.length || 0})
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="hold"
-                  className="px-6 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
-                >
-                  <Minus className="w-4 h-4 mr-2 group-data-[state=on]:text-blue-800" />
-                  Hold Signals ({stockSignals.hold_signals?.length || 0})
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="all"
-                  className="px-6 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
-                >
-                  <TrendingUp className="w-4 h-4 mr-2 group-data-[state=on]:text-blue-800" />
-                  All Signals (
-                  {(stockSignals.buy_signals?.length || 0) +
-                    (stockSignals.sell_signals?.length || 0) +
-                    (stockSignals.hold_signals?.length || 0)}
-                  )
-                </ToggleGroupItem>
-              </ToggleGroup>
-            </div>
-            <div className="rounded-md border overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Symbol</TableHead>
-                    <TableHead>Signal</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Volume</TableHead>
-                    <TableHead>RSI</TableHead>
-                    <TableHead>MA44</TableHead>
-                    <TableHead>BB Upper</TableHead>
-                    <TableHead>BB Lower</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {!loading && !loadError && getDisplayStocks().length === 0 && (
-                    <TableRow><TableCell colSpan={8} className="text-center">No stocks match this signal.</TableCell></TableRow>
-                  )}
-                  {getDisplayStocks().map((stock) => (
-                    <TableRow
-                      key={stock.symbol}
-                      className="cursor-pointer hover:bg-gray-50"
-                    >
-                      <TableCell className="font-medium">
-                        <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            stock.signal === "BUY"
-                              ? "default"
-                              : stock.signal === "SELL"
-                              ? "destructive"
-                              : "secondary"
-                          }
-                        >
-                          {stock.signal}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        ₹{(stock.close || 0).toLocaleString("en-IN")}
-                      </TableCell>
-                      <TableCell>
-                        {(stock.volume || 0).toLocaleString("en-IN")}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center space-x-1">
-                          <span>{(stock.indicators?.rsi || 0).toFixed(1)}</span>
-                          {stock.indicators?.rsi_direction === "ASCENDING" ? (
-                            <TrendingUp className="w-4 h-4 text-green-500" />
-                          ) : stock.indicators?.rsi_direction === "DESCENDING" ? (
-                            <TrendingDown className="w-4 h-4 text-red-500" />
-                          ) : <Minus className="w-4 h-4 text-gray-500" />}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        ₹
-                        {(stock.indicators?.ma_44 || 0).toLocaleString("en-IN")}
-                      </TableCell>
-                      <TableCell>
-                        ₹
-                        {(stock.indicators?.bb_upper || 0).toLocaleString(
-                          "en-IN"
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        ₹
-                        {(stock.indicators?.bb_lower || 0).toLocaleString(
-                          "en-IN"
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            {showTables && (
+              <p className="text-sm text-gray-600">
+                Holdings come from your Kite account and are checked for SELL signals.
+                Watchlist stocks you don&apos;t own yet are checked for BUY signals.
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
+      {showTables && SECTIONS.map((section) => (
+        <StockSection
+          key={section.source}
+          {...section}
+          stocks={sortBySignal(allStocks.filter((stock) => stock.source === section.source), section.order)}
+        />
+      ))}
     </main>
   );
+}
+
+const SECTIONS: { source: StockSource; title: string; empty: string; order: Signal[] }[] = [
+  { source: "holding", title: "My holdings", empty: "No holdings found.", order: ["SELL", "BUY", "HOLD"] },
+  { source: "watchlist", title: "Watchlist", empty: "No watchlist stocks.", order: ["BUY", "SELL", "HOLD"] },
+];
+
+function sortBySignal(stocks: StockData[], order: Signal[]) {
+  return [...stocks].sort((a, b) => order.indexOf(a.signal) - order.indexOf(b.signal) || a.symbol.localeCompare(b.symbol));
+}
+
+function StockSection({ title, empty, order, stocks }: { title: string; empty: string; order: Signal[]; stocks: StockData[] }) {
+  const counts = order
+    .map((signal) => ({ signal, count: stocks.filter((stock) => stock.signal === signal).length }))
+    .filter(({ count }) => count > 0);
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <h2 className="text-xl font-semibold">{title} ({stocks.length})</h2>
+        <div className="flex gap-2">
+          {counts.map(({ signal, count }) => (
+            <Badge key={signal} variant={badgeVariant(signal)}>{count} {signal}</Badge>
+          ))}
+        </div>
+      </CardHeader>
+      <CardContent>
+        <div className="rounded-md border overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Signal</TableHead>
+                <TableHead>Price</TableHead>
+                <TableHead>Volume</TableHead>
+                <TableHead>RSI</TableHead>
+                <TableHead>MA44</TableHead>
+                <TableHead>BB Upper</TableHead>
+                <TableHead>BB Lower</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {stocks.length === 0 && (
+                <TableRow><TableCell colSpan={8} className="text-center">{empty}</TableCell></TableRow>
+              )}
+              {stocks.map((stock) => (
+                <TableRow key={stock.symbol} className="hover:bg-gray-50">
+                  <TableCell className="font-medium">
+                    <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={badgeVariant(stock.signal)}>{stock.signal}</Badge>
+                  </TableCell>
+                  <TableCell>₹{(stock.close || 0).toLocaleString("en-IN")}</TableCell>
+                  <TableCell>{(stock.volume || 0).toLocaleString("en-IN")}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center space-x-1">
+                      <span>{(stock.indicators?.rsi || 0).toFixed(1)}</span>
+                      {stock.indicators?.rsi_direction === "ASCENDING" ? (
+                        <TrendingUp className="w-4 h-4 text-green-500" />
+                      ) : stock.indicators?.rsi_direction === "DESCENDING" ? (
+                        <TrendingDown className="w-4 h-4 text-red-500" />
+                      ) : <Minus className="w-4 h-4 text-gray-500" />}
+                    </div>
+                  </TableCell>
+                  <TableCell>₹{(stock.indicators?.ma_44 || 0).toLocaleString("en-IN")}</TableCell>
+                  <TableCell>₹{(stock.indicators?.bb_upper || 0).toLocaleString("en-IN")}</TableCell>
+                  <TableCell>₹{(stock.indicators?.bb_lower || 0).toLocaleString("en-IN")}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function badgeVariant(signal: Signal) {
+  return signal === "BUY" ? "default" : signal === "SELL" ? "destructive" : "secondary";
 }
