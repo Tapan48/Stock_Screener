@@ -66,3 +66,6 @@ coverage.xml
 .venv/
 .env.*
 !.env.example
+
+# Private Kite session and atomic-write temporary files
+.kite-session*

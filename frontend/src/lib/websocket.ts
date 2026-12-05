@@ -1,4 +1,4 @@
-import { DataMode, Signal, StockSignals, WS_BASE_URL } from "./api";
+import { DataMode, KiteStatus, Signal, StockSignals, WS_BASE_URL } from "./api";
 
 export interface StockUpdate {
   symbol: string;
@@ -8,6 +8,7 @@ export interface StockUpdate {
   signal: Signal;
 }
 export type StockMessage =
+  | { type: "auth_status"; data: KiteStatus }
   | { type: "initial_data"; data: StockSignals }
   | { type: "tick_update"; data: StockUpdate; data_mode: DataMode }
   | { type: "live_updates"; data: StockUpdate[]; data_mode: DataMode };
@@ -37,7 +38,7 @@ export class WebSocketManager {
     socket.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
-        if (["initial_data", "tick_update", "live_updates"].includes(message.type)) {
+        if (["initial_data", "tick_update", "live_updates", "auth_status"].includes(message.type)) {
           this.onData(message as StockMessage);
         }
       } catch {

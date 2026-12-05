@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { StockSignals, fetchStockSignals } from "@/lib/api";
+import { useKiteStatusUpdate } from "@/components/kite-connection";
 import { DataModeNotice } from "@/components/data-mode-notice";
 import Link from "next/link";
 import { WebSocketManager } from "@/lib/websocket";
@@ -19,6 +20,7 @@ import { Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
 
 export default function Home() {
+  const updateKiteStatus = useKiteStatusUpdate();
   const [stockSignals, setStockSignals] = useState<StockSignals>({
     data_mode: "mock", buy_signals: [], sell_signals: [], hold_signals: [],
   });
@@ -38,6 +40,10 @@ export default function Home() {
     };
     // Start the socket after the HTTP snapshot so an older fetch cannot overwrite ticks.
     const manager = new WebSocketManager((message) => {
+      if (message.type === "auth_status") {
+        updateKiteStatus(message.data);
+        return;
+      }
       if (message.type === "initial_data") {
         showSignals(message.data);
         return;
@@ -69,7 +75,7 @@ export default function Home() {
       controller.abort();
       manager.disconnect();
     };
-  }, []);
+  }, [updateKiteStatus]);
 
   const getDisplayStocks = () => {
     switch (selectedSignal) {

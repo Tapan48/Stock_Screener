@@ -1,12 +1,17 @@
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from urllib.parse import urlsplit
 import uvicorn
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 import os
 from dotenv import load_dotenv
-from kiteconnect import KiteConnect, KiteTicker
+from kiteconnect import KiteTicker
+from kiteconnect.exceptions import TokenException
+from kite_auth import KiteSession, auth_router
 from typing import List, Optional, Literal
 import asyncio
 from pydantic import BaseModel
@@ -43,17 +48,8 @@ buy_stocks_symbols = [
     "AXISBANK"        ####  add important stocks here  nse and bse both
 ]
 
-# Mock mode uses a bundled catalogue, so a fresh checkout needs no generated CSV.
-# Live mode requires a current instrument file produced by the data preparation scripts.
-if DATA_MODE == "mock":
-    df = pd.read_json(APP_DIR / "demo_instruments.json")
-else:
-    if not api_key_tapan or not access_token_tapan:
-        raise RuntimeError("Live mode requires API_KEY_TAPAN and ACCESS_TOKEN_TAPAN in backend/app/.env")
-    instrument_path = APP_DIR / "instrument_tokens.csv"
-    if not instrument_path.exists():
-        raise RuntimeError("Missing instrument_tokens.csv. Run clean_nse_data.py and extract_instrument_tokens.py from backend/app using a current NSE instrument dump, or use DATA_MODE=mock.")
-    df = pd.read_csv(instrument_path)
+# Live instruments load after authentication, so login works without a CSV/token.
+df = pd.read_json(APP_DIR / "demo_instruments.json") if DATA_MODE == "mock" else pd.DataFrame(columns=["tradingsymbol", "instrument_token", "name"])
 buy_stocks = df[df["tradingsymbol"].isin(buy_stocks_symbols)]
 buy_stocks_list = buy_stocks[["tradingsymbol", "instrument_token", "name"]].to_dict("records")
 
@@ -86,11 +82,18 @@ def calculate_bollinger_bands(prices, period=20, std_dev=2):
 historical_data = {}
 indicators = {}
 
-# Initialize Kite connection
+# One local user, one backend worker. Tokens are stored outside source-controlled files.
 kite = None
-if DATA_MODE == "live":
-    kite = KiteConnect(api_key=api_key_tapan)
-    kite.set_access_token(access_token_tapan)
+kws = None
+auth = KiteSession(
+    mode=DATA_MODE,
+    api_key=api_key_tapan,
+    api_secret=api_secret_tapan,
+    legacy_token=access_token_tapan,
+    path=os.getenv("KITE_SESSION_FILE", str(APP_DIR / ".kite-session.json")),
+    frontend_url=os.getenv("FRONTEND_URL", "http://localhost:3000"),
+    callback_url=os.getenv("KITE_REDIRECT_URL", "http://localhost:8000/api/auth/kite/callback"),
+)
 
 def load_sell_stocks_from_holdings():
     """Load sell stocks from kite.holdings()"""
@@ -119,8 +122,10 @@ def load_sell_stocks_from_holdings():
                 bse_instruments = kite.instruments("BSE")
                 all_instruments = nse_instruments + bse_instruments
                 print(f"Loaded {len(all_instruments)} instruments from Kite API")
-            except Exception as api_error:
-                print(f"Error loading instruments from Kite API: {api_error}")
+            except TokenException:
+                raise
+            except Exception:
+                print("Could not load exchange instruments")
                 all_instruments = []
             
             for holding in holdings_list:
@@ -167,6 +172,8 @@ def load_sell_stocks_from_holdings():
             print(f"Loaded {len(sell_stocks_list)} stocks from holdings for SELL signals")
         else:
             sell_stocks_list = df[df["tradingsymbol"].isin(["SBIN", "RELIANCE", "HDFCBANK"])].to_dict("records")
+    except TokenException:
+        raise
     except Exception as exc:
         raise RuntimeError("Unable to load Kite holdings. Check your access token, or use DATA_MODE=mock.") from exc
 
@@ -184,6 +191,8 @@ def fetch_historical_data_for_stocks(stocks_list, signal_type):
                     to_date=datetime.now().strftime("%Y-%m-%d"),
                     interval="day",
                 )
+            except TokenException:
+                raise
             except Exception as exc:
                 raise RuntimeError(f"Unable to fetch live history for {symbol}. Check Kite access or use DATA_MODE=mock.") from exc
         else:
@@ -368,42 +377,110 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 # --- FASTAPI APP ---
+async def stop_live_session():
+    global kite, kws
+    old, kws = kws, None
+    if old:
+        from twisted.internet import reactor
+        reactor.callFromThread(old.close)
+    kite = None
+    historical_data.clear()
+    indicators.clear()
+    buy_stocks_list.clear()
+    sell_stocks_list.clear()
+
+
+async def activate_live_session(client):
+    global kite, df, buy_stocks, kws
+    kite = client
+    # SDK calls and data calculations must not block the API's event loop.
+    await asyncio.to_thread(initialize_stock_data)
+    kws = KiteTicker(api_key_tapan, client.access_token)
+    start_kite_ticker()
+
+
+async def notify_auth_status(status):
+    await manager.broadcast(json.dumps({"type": "auth_status", "data": status}))
+    if status["data_ready"] and DATA_MODE == "live":
+        await manager.broadcast(json.dumps({"type": "initial_data", "data": get_stock_signals().model_dump()}))
+
+
+auth.activate = activate_live_session
+auth.deactivate = stop_live_session
+auth.notify = notify_auth_status
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize_stock_data()
     app.state.event_loop = asyncio.get_running_loop()
-    start_kite_ticker()
-    task = asyncio.create_task(broadcast_live_updates())
+    if DATA_MODE == "mock":
+        initialize_stock_data()
+    tasks = [asyncio.create_task(broadcast_live_updates())]
+    if DATA_MODE == "live":
+        tasks.extend([asyncio.create_task(auth.restore()), asyncio.create_task(auth.monitor())])
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-        if kws:
-            kws.close()
+        # Let an in-flight activation finish before tearing down shared state.
+        # Cancellation of to_thread would otherwise leave its worker mutating data.
+        if DATA_MODE == "live":
+            async with auth.lock:
+                await stop_live_session()
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(title="Stock Screener API", version="1.0.0", lifespan=lifespan)
-
-# Add CORS middleware
+app.include_router(auth_router(auth))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[auth.frontend_url],
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET"],
     allow_headers=["*"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=list({
+    "localhost", "127.0.0.1", "[::1]", "testserver",
+    urlsplit(auth.callback_url).hostname, urlsplit(auth.frontend_url).hostname,
+}))
+
+
+@app.middleware("http")
+async def session_gate(request, call_next):
+    if request.url.path.startswith("/api/stocks") and DATA_MODE == "live":
+        await auth.check_expiry()
+        if not auth.connected:
+            return JSONResponse({"detail": "Connect Kite to load live stocks."}, status_code=401, headers={"Cache-Control": "no-store"})
+        if not auth.ready:
+            message = "Kite is connected, but stock data could not be loaded. Reconnect to retry." if auth.data_error else "Kite is connected. Loading stock data…"
+            return JSONResponse({"detail": message}, status_code=503, headers={"Cache-Control": "no-store"})
+    response = await call_next(request)
+    if request.url.path.startswith("/api/auth/"):
+        # Uvicorn formats its access log from scope when the response is sent.
+        # Strip the callback query after FastAPI has consumed it, before sending.
+        request.scope["query_string"] = b""
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 # --- INITIALIZATION ---
 def initialize_stock_data():
     """Initialize stock data on startup"""
-    global historical_data, indicators, buy_stocks_list
+    global historical_data, indicators, buy_stocks_list, buy_stocks, df
     
     print("Initializing stock data...")
     
     historical_data.clear()
     indicators.clear()
+    if DATA_MODE == "live":
+        instrument_path = APP_DIR / "instrument_tokens.csv"
+        df = pd.read_csv(instrument_path) if instrument_path.exists() else pd.DataFrame(kite.instruments("NSE"))
+        buy_stocks = df[df["tradingsymbol"].isin(buy_stocks_symbols)]
+        if buy_stocks.empty:
+            raise RuntimeError("No watchlist instruments found")
     buy_stocks_list = buy_stocks[["tradingsymbol", "instrument_token", "name"]].to_dict("records")
 
     # Load sell stocks from holdings first
@@ -524,7 +601,7 @@ async def root():
 @app.get("/health")
 async def health_check():
     return SystemStatus(
-        zerodha_connected=kite is not None,
+        zerodha_connected=auth.connected if DATA_MODE == "live" else False,
         websocket_active=len(manager.active_connections) > 0,
         stocks_monitored=len(historical_data)
     )
@@ -643,13 +720,11 @@ async def get_stock_history(symbol: str, days: int = Query(30, ge=1, le=100)):
     return {"symbol": symbol, "days": days, "data_mode": DATA_MODE, "history": records}
 
 # --- WEBSOCKET ENDPOINTS ---
-# KiteTicker instance
-kws = None
-if DATA_MODE == "live":
-    kws = KiteTicker(api_key_tapan, access_token_tapan)
 
 def on_ticks(ws, ticks):
     """Callback to receive ticks."""
+    if ws is not kws or not auth.connected or not auth.ready:
+        return
     for tick in ticks:
         # Convert tick data to LiveStockUpdate format
         try:
@@ -661,7 +736,7 @@ def on_ticks(ws, ticks):
                 price=tick.get("last_price", 0),
                 change=tick.get("change", 0),
                 change_percent=tick.get("change_percent", 0),
-                volume=tick.get("volume", 0),
+                volume=tick.get("volume_traded", 0),
                 signal=apply_trading_logic_with_direction(indicators[stock["instrument_token"]], historical_data[stock["instrument_token"]]),
                 timestamp=datetime.now().isoformat()
             )
@@ -676,6 +751,9 @@ def on_ticks(ws, ticks):
 
 def on_connect(ws, response):
     """Callback on successful connect."""
+    if ws is not kws or not auth.connected:
+        ws.close()
+        return
     print("KiteTicker connected!")
     # Subscribe to all instrument tokens from buy_stocks_list and sell_stocks_list
     tokens = [stock["instrument_token"] for stock in buy_stocks_list + sell_stocks_list]
@@ -684,11 +762,13 @@ def on_connect(ws, response):
 
 def on_close(ws, code, reason):
     """On connection close callback."""
-    print(f"KiteTicker connection closed: {reason}")
+    print("KiteTicker connection closed")
 
 def on_error(ws, code, reason):
     """On connection error callback."""
-    print(f"KiteTicker error: {code} - {reason}")
+    print(f"KiteTicker connection error ({code})")
+    if ws is kws and (code == 403 or "403" in str(reason)):
+        asyncio.run_coroutine_threadsafe(auth.check_expiry(verify=True), app.state.event_loop)
 
 def on_reconnect(ws, attempts_count):
     """On reconnection callback."""
@@ -704,25 +784,27 @@ def start_kite_ticker():
         kws.on_error = on_error
         kws.on_reconnect = on_reconnect
         
-        # Connect in a separate thread
-        import threading
-        ticker_thread = threading.Thread(target=kws.connect, kwargs={"threaded": True})
-        ticker_thread.daemon = True
-        ticker_thread.start()
-        print("KiteTicker thread started")
+        from twisted.internet import reactor
+        if reactor.running:
+            reactor.callFromThread(kws.connect)
+        else:
+            kws.connect(threaded=True)
     else:
         print("Mock mode: KiteTicker disabled")
 
 @app.websocket("/ws/live")
 async def websocket_live_data(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if origin and origin != auth.frontend_url:
+        await websocket.close(code=1008)
+        return
     await manager.connect(websocket)
     try:
         # Send initial stock data
-        signals = get_stock_signals()
-        await websocket.send_json({
-            "type": "initial_data",
-            "data": signals.model_dump()
-        })
+        if DATA_MODE == "mock" or (auth.connected and auth.ready):
+            await websocket.send_json({"type": "initial_data", "data": get_stock_signals().model_dump()})
+        else:
+            await websocket.send_json({"type": "auth_status", "data": auth.status()})
         
         # Keep connection alive and handle incoming messages
         while True:
@@ -733,6 +815,10 @@ async def websocket_live_data(websocket: WebSocket):
 
 @app.websocket("/ws/signals")
 async def websocket_signals(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if origin and origin != auth.frontend_url:
+        await websocket.close(code=1008)
+        return
     await manager.connect(websocket)
     try:
         while True:

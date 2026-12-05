@@ -44,33 +44,58 @@ by `pnpm start`. The frontend defaults to `http://localhost:8000`; set
 `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API runs elsewhere and restart
 (or rebuild for production). Its WebSocket URL is derived from the same setting.
 
-## Optional Kite mode
+## Connect Kite (live mode)
 
-Mock mode is the default even if Kite credentials already exist. To opt in, copy
-`backend/app/.env.example` to `backend/app/.env`, set `DATA_MODE=live`, and provide
-`API_KEY_TAPAN` and a valid `ACCESS_TOKEN_TAPAN`. `API_SECRET_TAPAN` is reserved for
-obtaining access tokens; this app does not yet implement the login flow.
+Set these once in `backend/app/.env`:
 
-Live mode also needs a current `backend/app/instrument_tokens.csv`. If you have a
-current NSE instrument dump named `nse_instruments_unclean.csv`, generate it with:
-
-```bash
-cd backend/app
-../../.venv/bin/python clean_nse_data.py
-../../.venv/bin/python extract_instrument_tokens.py
+```env
+DATA_MODE=live
+API_KEY_TAPAN=your_app_key
+API_SECRET_TAPAN=your_app_secret
+FRONTEND_URL=http://localhost:3000
+KITE_REDIRECT_URL=http://localhost:8000/api/auth/kite/callback
 ```
 
-The scripts expect the raw dump in their working directory. CSV files are local
-and ignored by Git. The bundled demo catalogue is only used in mock mode.
+In the [Kite developer portal](https://developers.kite.trade/), edit your app and
+register **exactly** `http://localhost:8000/api/auth/kite/callback` as its Redirect
+URL. If you use different hosts/ports, keep the portal setting and
+`KITE_REDIRECT_URL` identical, and update `FRONTEND_URL` / the frontend's
+`NEXT_PUBLIC_API_URL` accordingly. Use the same browser for the whole login flow.
 
-Then run `python backend/app/main.py` from the root with your virtual environment
-active. An explicit `DATA_MODE=mock` shell setting overrides `.env`. Live startup
-reports missing credentials, missing instrument data, and history/holdings fetch
-failures; it does not silently substitute sample prices. Real Kite operation
-requires an active subscription and valid token and has not been verified as part
-of the offline startup work. Signals use daily historical candles.
+1. Start the backend and frontend using the commands above, but run
+   `python backend/app/main.py` without the `DATA_MODE=mock` override.
+2. Open the dashboard and click **Connect Kite**.
+3. Complete Zerodha's login and two-factor authentication on Zerodha's website.
+4. Kite returns to the backend, which exchanges the request token, saves the access
+   token, and loads holdings/history. The dashboard then shows **Kite connected**.
 
-Never commit `.env` files or credentials.
+You do not copy tokens into `.env`. The backend saves the token in
+`backend/app/.kite-session.json`, with owner-only file permissions (0600), and
+reuses a still-valid session after a restart. It never returns an access token or
+API secret to the frontend. `.env` and session files are ignored by Git.
+`ACCESS_TOKEN_TAPAN` remains an optional migration path for an existing manual
+token; the saved session takes precedence, including an expired-session marker.
+
+Sessions expire at the next 6 AM IST cutoff. The backend also checks for broker
+revocation periodically. When expired, the app hides live data and offers
+**Reconnect Kite**. Login/cancellation errors offer a new attempt; no backend
+restart is needed. A valid login with a data-loading failure remains connected,
+with a message to reconnect and retry. There is no silent fallback to demo data.
+
+The existing `instrument_tokens.csv` is used if present. If absent, live mode fetches
+NSE instruments from Kite after login. The old CSV-cleaning scripts remain optional.
+Real market-data access requires the appropriate active Kite subscription.
+
+This is a **single-user local app**: run one backend worker, bound to localhost.
+It does not provide separate accounts for multiple dashboard users. Do not expose
+this instance publicly. For HTTPS hosting, use HTTPS frontend/callback URLs so the
+login state cookie is Secure. Reverse proxies must not log callback query strings;
+the app strips them from its own access-log scope and sets no-store/no-referrer.
+Never commit or share `.env`, `.kite-session.json`, or login callback URLs.
+
+See [Kite's login documentation](https://kite.trade/docs/connect/v3/user/) for the
+request-token exchange. Authentication is independent of market hours; testing
+actual price ticks still requires an active feed.
 
 ## Verification
 
@@ -90,6 +115,7 @@ pnpm typecheck
 pnpm build
 pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:auth
 ```
 
 Playwright starts its own mock API and development frontend on ports 18000 and
@@ -100,6 +126,12 @@ is `../.venv/bin/python` relative to `frontend`. For the older environment, run
 Coverage includes offline startup with existing credentials and no CSV access,
 health and signal contracts, every signal filter, 30/60/90-day history, unknown
 symbols, WebSocket cleanup, and recovery from an unavailable backend.
+
+`test:auth` uses a test-only fake broker on ports 18001/13001 and separate
+`.next-auth-e2e` artifacts. It exercises cancellation, login, token exchange,
+private persistence, restoring a session, expiry and reconnect. It never touches
+your Kite account. Never deploy `backend/tests/auth_test_server.py`; its test-only
+routes are not included in the normal application.
 
 ## Main components
 

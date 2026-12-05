@@ -66,3 +66,18 @@ export function fetchStockSignals(signal?: AbortSignal): Promise<StockSignals> {
 export function fetchStockHistory(symbol: string, days: number, signal?: AbortSignal): Promise<HistoricalDataResponse> {
   return request(`/api/stocks/${encodeURIComponent(symbol)}/history?days=${days}`, signal);
 }
+
+export interface KiteStatus {
+  data_mode: DataMode;
+  status: "mock" | "disconnected" | "connected" | "expired" | "not_configured" | "error";
+  connected: boolean;
+  can_connect: boolean;
+  data_ready: boolean;
+  data_error: boolean;
+  expires_at: string | null;
+  login_url: string;
+}
+
+export function fetchKiteStatus(signal?: AbortSignal): Promise<KiteStatus> {
+  return request("/api/auth/kite/status", signal);
+}
