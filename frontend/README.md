@@ -17,6 +17,12 @@ The dashboard labels sample data, filters BUY/SELL/HOLD signals, and links to
 `/stocks/[symbol]` URLs redirect to that route.
 
 Checks: `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test:e2e`.
+The connection panel shows Connect Kite, connected/expiry information, and
+Reconnect Kite when needed. The backend handles login/token storage; no API secret
+or access token is stored in the browser. Live stock views wait for authentication
+and loading to finish, and disappear after expiry.
+
+`pnpm test:auth` tests the complete flow with a fake provider on ports 13001/18001.
 Browser tests require `pnpm exec playwright install chromium` and a Python virtual
 environment; see the root README for details. Tests launch both servers, so ports
 13000/18000 must be free (normal development servers can keep running). `pnpm start` requires a successful production build.

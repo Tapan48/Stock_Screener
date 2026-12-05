@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:auth": "playwright test --config playwright.auth.config.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

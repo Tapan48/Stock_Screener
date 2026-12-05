@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -136,12 +136,35 @@ class MockStartupTests(unittest.TestCase):
         asyncio.run(one_cycle("live"))
         asyncio.run(one_cycle("mock"))
 
-    def test_invalid_mode_and_missing_live_credentials_fail_clearly(self):
-        for mode, message in (("invalid", "DATA_MODE must be"), ("live", "Live mode requires")):
-            env = {**os.environ, "DATA_MODE": mode, "API_KEY_TAPAN": "", "ACCESS_TOKEN_TAPAN": ""}
-            result = subprocess.run([sys.executable, "-c", "import main"], cwd=APP_DIR, env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(message, result.stderr)
+    def test_ticker_reconnect_closes_old_socket_without_stopping_reactor(self):
+        from kiteconnect import KiteTicker
+        from twisted.internet import reactor
+        old = KiteTicker("test-key", "test-token")
+        old.factory = MagicMock()
+        old.ws = MagicMock()
+        with patch.object(self.main, "kws", old), \
+             patch.object(reactor, "callFromThread", side_effect=lambda fn: fn()), \
+             patch.object(reactor, "stop") as stop:
+            asyncio.run(self.main.stop_live_session())
+            old.factory.stopTrying.assert_called_once()
+            old.ws.sendClose.assert_called_once()
+            stop.assert_not_called()
+        replacement = MagicMock()
+        with patch.object(self.main, "kws", replacement), \
+             patch.object(reactor, "running", True), \
+             patch.object(reactor, "callFromThread", side_effect=lambda fn: fn()):
+            self.main.start_kite_ticker()
+            replacement.connect.assert_called_once_with()
+            self.assertIs(replacement.on_ticks, self.main.on_ticks)
+
+    def test_invalid_mode_fails_but_missing_live_token_allows_login(self):
+        env = {**os.environ, "DATA_MODE": "invalid", "API_KEY_TAPAN": "", "API_SECRET_TAPAN": "", "ACCESS_TOKEN_TAPAN": ""}
+        result = subprocess.run([sys.executable, "-c", "import main"], cwd=APP_DIR, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DATA_MODE must be", result.stderr)
+        env["DATA_MODE"] = "live"
+        result = subprocess.run([sys.executable, "-c", "import main; assert not main.auth.connected; assert main.auth.status()['status'] == 'not_configured'"], cwd=APP_DIR, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

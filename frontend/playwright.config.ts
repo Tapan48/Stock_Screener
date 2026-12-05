@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests",
+  testIgnore: "**/auth/**",
   fullyParallel: false,
   workers: 1,
   use: {
@@ -14,7 +15,7 @@ export default defineConfig({
     {
       command: `${process.env.BACKEND_PYTHON || "../.venv/bin/python"} -m uvicorn main:app --app-dir ../backend/app --host 127.0.0.1 --port 18000`,
       url: "http://127.0.0.1:18000/health",
-      env: { DATA_MODE: "mock" },
+      env: { DATA_MODE: "mock", FRONTEND_URL: "http://127.0.0.1:13000", KITE_REDIRECT_URL: "http://127.0.0.1:18000/api/auth/kite/callback" },
       reuseExistingServer: false,
       timeout: 60000,
     },
