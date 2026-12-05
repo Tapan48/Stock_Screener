@@ -328,6 +328,7 @@ class StockSignal(BaseModel):
     change_percent: Optional[float] = None
     volume: Optional[int] = None
     signal: Literal["BUY", "SELL", "HOLD"]
+    source: Literal["holding", "watchlist"]
     indicators: StockIndicator
     timestamp: Optional[str] = None
 
@@ -342,6 +343,8 @@ class SystemStatus(BaseModel):
     zerodha_connected: bool
     websocket_active: bool
     stocks_monitored: int
+    holdings: int
+    watchlist: int
 
 class LiveStockUpdate(BaseModel):
     symbol: str
@@ -530,6 +533,7 @@ def get_stock_signals():
                 change_percent=latest.get("change_percent", 0),
                 volume=latest.get("volume", 0),
                 signal=signal,
+                source="watchlist",
                 indicators=StockIndicator(
                     rsi=latest["rsi"],
                     rsi_direction=directions.get("rsi_direction", "CONSTANT"),
@@ -567,6 +571,7 @@ def get_stock_signals():
                 change_percent=latest.get("change_percent", 0),
                 volume=latest.get("volume", 0),
                 signal=signal,
+                source="holding",
                 indicators=StockIndicator(
                     rsi=latest["rsi"],
                     rsi_direction=directions.get("rsi_direction", "CONSTANT"),
@@ -603,7 +608,9 @@ async def health_check():
     return SystemStatus(
         zerodha_connected=auth.connected if DATA_MODE == "live" else False,
         websocket_active=len(manager.active_connections) > 0,
-        stocks_monitored=len(historical_data)
+        stocks_monitored=len(historical_data),
+        holdings=len(sell_stocks_list),
+        watchlist=len(buy_stocks_list),
     )
 
 @app.get("/api/stocks/signals")
@@ -658,6 +665,7 @@ async def get_holdings_stocks():
                 change_percent=indicator_data.get("change_percent", 0),
                 volume=indicator_data.get("volume", 0),
                 signal=signal_result,  # signal_result is already a string
+                source="holding",
                 indicators=stock_indicator,
                 timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             )
