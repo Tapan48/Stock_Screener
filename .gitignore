@@ -62,4 +62,7 @@ coverage.xml
 .pytest_cache/
 
 # Data files (large CSV files)
-*.csv 
+*.csv
+.venv/
+.env.*
+!.env.example

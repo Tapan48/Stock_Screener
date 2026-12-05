@@ -1,24 +1,27 @@
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 import uvicorn
-import yfinance as yf
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 import os
 from dotenv import load_dotenv
 from kiteconnect import KiteConnect, KiteTicker
-from typing import List, Dict, Optional
+from typing import List, Optional, Literal
 import asyncio
 from pydantic import BaseModel
 import json
 import time
-import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+import hashlib
 
 # Load environment variables
-load_dotenv()
+APP_DIR = Path(__file__).resolve().parent
+load_dotenv(APP_DIR / ".env")
+DATA_MODE = os.getenv("DATA_MODE", "mock").strip().lower()
+if DATA_MODE not in {"mock", "live"}:
+    raise RuntimeError("DATA_MODE must be mock or live")
 
 # --- CONFIGURATION ---
 api_key_tapan = os.getenv("API_KEY_TAPAN")
@@ -40,8 +43,17 @@ buy_stocks_symbols = [
     "AXISBANK"        ####  add important stocks here  nse and bse both
 ]
 
-# Load instrument tokens
-df = pd.read_csv(os.path.join(os.path.dirname(__file__), "instrument_tokens.csv"))    ###  nse stocks only need to get bse tokens as well
+# Mock mode uses a bundled catalogue, so a fresh checkout needs no generated CSV.
+# Live mode requires a current instrument file produced by the data preparation scripts.
+if DATA_MODE == "mock":
+    df = pd.read_json(APP_DIR / "demo_instruments.json")
+else:
+    if not api_key_tapan or not access_token_tapan:
+        raise RuntimeError("Live mode requires API_KEY_TAPAN and ACCESS_TOKEN_TAPAN in backend/app/.env")
+    instrument_path = APP_DIR / "instrument_tokens.csv"
+    if not instrument_path.exists():
+        raise RuntimeError("Missing instrument_tokens.csv. Run clean_nse_data.py and extract_instrument_tokens.py from backend/app using a current NSE instrument dump, or use DATA_MODE=mock.")
+    df = pd.read_csv(instrument_path)
 buy_stocks = df[df["tradingsymbol"].isin(buy_stocks_symbols)]
 buy_stocks_list = buy_stocks[["tradingsymbol", "instrument_token", "name"]].to_dict("records")
 
@@ -76,7 +88,7 @@ indicators = {}
 
 # Initialize Kite connection
 kite = None
-if api_key_tapan and access_token_tapan:
+if DATA_MODE == "live":
     kite = KiteConnect(api_key=api_key_tapan)
     kite.set_access_token(access_token_tapan)
 
@@ -154,137 +166,63 @@ def load_sell_stocks_from_holdings():
             sell_stocks_list = holdings_stocks
             print(f"Loaded {len(sell_stocks_list)} stocks from holdings for SELL signals")
         else:
-            print("Kite connection not available, using mock data for sell stocks")
-            # Mock data for testing
-            sell_stocks_list = [
-                {"tradingsymbol": "SBIN", "instrument_token": 3045, "name": "SBIN"},
-                {"tradingsymbol": "RELIANCE", "instrument_token": 2885, "name": "RELIANCE"},
-                {"tradingsymbol": "HDFCBANK", "instrument_token": 341, "name": "HDFCBANK"}
-            ]
-    except Exception as e:
-        print(f"Error loading holdings: {e}")
-        # Fallback to mock data
-        sell_stocks_list = [
-            {"tradingsymbol": "SBIN", "instrument_token": 3045, "name": "SBIN"},
-            {"tradingsymbol": "RELIANCE", "instrument_token": 2885, "name": "RELIANCE"},
-            {"tradingsymbol": "HDFCBANK", "instrument_token": 341, "name": "HDFCBANK"}
-        ]
+            sell_stocks_list = df[df["tradingsymbol"].isin(["SBIN", "RELIANCE", "HDFCBANK"])].to_dict("records")
+    except Exception as exc:
+        raise RuntimeError("Unable to load Kite holdings. Check your access token, or use DATA_MODE=mock.") from exc
 
 def fetch_historical_data_for_stocks(stocks_list, signal_type):
-    """Fetch historical data for given stocks"""
-    print(f"Fetching historical data for {signal_type} stocks...")
-    
+    """Load data once on startup; live failures never become unlabeled sample prices."""
     for i, stock in enumerate(stocks_list):
-        token = stock["instrument_token"]
-        symbol = stock["tradingsymbol"]
-        print(f"Fetching data for {symbol} (token: {token})...")
-        
-        # Add small delay between API calls to avoid rate limiting
-        if i > 0 and kite:
-            import time
-            time.sleep(0.5)  # 500ms delay between calls
-        
-        try:
-            if kite:
-                # Test if we can access the API
-                try:
-                    print(f"  Making API call for {symbol}...")
-                    data = kite.historical_data(
-                        instrument_token=token,
-                        from_date=(datetime.now() - timedelta(days=100)).strftime("%Y-%m-%d"),
-                        to_date=datetime.now().strftime("%Y-%m-%d"),
-                        interval="day"
-                    )
-                    print(f"  API call successful for {symbol}, got {len(data)} records")
-                    # print(f"  API call successful for {symbol}, got {data} records")
-                except Exception as api_error:
-                    print(f"  API error for {symbol}: {api_error}")
-                    # Use mock data if API fails
-                    data = generate_mock_historical_data(symbol)
-            else:
-                # Mock data for testing
-                data = generate_mock_historical_data(symbol)
-            
-            df_hist = pd.DataFrame(data)
-            if df_hist.empty:
-                print(f"  No data for {symbol}, using mock data")
-                data = generate_mock_historical_data(symbol)
-                df_hist = pd.DataFrame(data)
-            
-            print(f"  Calculating indicators for {symbol}...")
+        token, symbol = stock["instrument_token"], stock["tradingsymbol"]
+        if kite:
+            if i:
+                time.sleep(0.5)
             try:
-                df_hist["rsi"] = calculate_rsi(df_hist["close"])
-                df_hist["ma_44"] = calculate_sma(df_hist["close"], 44)
-                df_hist["bb_upper"], df_hist["bb_middle"], df_hist["bb_lower"] = calculate_bollinger_bands(df_hist["close"])
-                
-                # Check if indicators are valid
-                latest = df_hist.iloc[-1]
-                if (pd.isna(latest["rsi"]) or pd.isna(latest["ma_44"]) or 
-                    pd.isna(latest["bb_upper"]) or pd.isna(latest["bb_lower"])):
-                    print(f"  ⚠️  Invalid indicators for {symbol}, using mock data")
-                    data = generate_mock_historical_data(symbol)
-                    df_hist = pd.DataFrame(data)
-                    df_hist["rsi"] = calculate_rsi(df_hist["close"])
-                    df_hist["ma_44"] = calculate_sma(df_hist["close"], 44)
-                    df_hist["bb_upper"], df_hist["bb_middle"], df_hist["bb_lower"] = calculate_bollinger_bands(df_hist["close"])
-                
-                historical_data[token] = df_hist
-                indicators[token] = df_hist.iloc[-1].copy()
-                print(f"✅ Successfully loaded data for {symbol}")
-                
-            except Exception as calc_error:
-                print(f"  Error calculating indicators for {symbol}: {calc_error}")
-                # Generate mock data as fallback
-                data = generate_mock_historical_data(symbol)
-                df_hist = pd.DataFrame(data)
-                df_hist["rsi"] = calculate_rsi(df_hist["close"])
-                df_hist["ma_44"] = calculate_sma(df_hist["close"], 44)
-                df_hist["bb_upper"], df_hist["bb_middle"], df_hist["bb_lower"] = calculate_bollinger_bands(df_hist["close"])
-                
-                historical_data[token] = df_hist
-                indicators[token] = df_hist.iloc[-1].copy()
-                print(f"✅ Generated mock data for {symbol}")
-            
-        except Exception as e:
-            print(f"❌ Error fetching data for {symbol}: {e}")
-            # Generate mock data as fallback
-            try:
-                data = generate_mock_historical_data(symbol)
-                df_hist = pd.DataFrame(data)
-                df_hist["rsi"] = calculate_rsi(df_hist["close"])
-                df_hist["ma_44"] = calculate_sma(df_hist["close"], 44)
-                df_hist["bb_upper"], df_hist["bb_middle"], df_hist["bb_lower"] = calculate_bollinger_bands(df_hist["close"])
-                
-                historical_data[token] = df_hist
-                indicators[token] = df_hist.iloc[-1].copy()
-                print(f"✅ Generated mock data for {symbol} (fallback)")
-            except Exception as mock_error:
-                print(f"❌ Failed to generate mock data for {symbol}: {mock_error}")
+                data = kite.historical_data(
+                    instrument_token=token,
+                    from_date=(datetime.now() - timedelta(days=250)).strftime("%Y-%m-%d"),
+                    to_date=datetime.now().strftime("%Y-%m-%d"),
+                    interval="day",
+                )
+            except Exception as exc:
+                raise RuntimeError(f"Unable to fetch live history for {symbol}. Check Kite access or use DATA_MODE=mock.") from exc
+        else:
+            data = generate_mock_historical_data(symbol)
+        history = pd.DataFrame(data)
+        if history.empty or len(history) < 44:
+            raise RuntimeError(f"Insufficient historical data for {symbol}; at least 44 candles are required.")
+        history = history.sort_values("date").reset_index(drop=True)
+        history["rsi"] = calculate_rsi(history["close"])
+        history["ma_44"] = calculate_sma(history["close"])
+        history["bb_upper"], history["bb_middle"], history["bb_lower"] = calculate_bollinger_bands(history["close"])
+        history["change"] = history["close"].diff()
+        history["change_percent"] = history["close"].pct_change() * 100
+        if not np.isfinite(history.iloc[-1][["rsi", "ma_44", "bb_upper", "bb_lower"]].astype(float)).all():
+            raise RuntimeError(f"Invalid indicators for {symbol}")
+        historical_data[token] = history
+        indicators[token] = history.iloc[-1].copy()
+
 
 def generate_mock_historical_data(symbol):
-    """Generate mock historical data for testing"""
-    dates = pd.date_range(start=datetime.now() - timedelta(days=100), end=datetime.now(), freq='D')
-    base_price = 1000 if symbol in ["RELIANCE", "TCS"] else 500
-    
+    """Repeatable sample candles with sufficient indicator warmup for 90-day history."""
+    # Fixed scenarios exercise every filter without changing the trading rules.
+    scenario = {"INFY": "demo-142", "SBIN": "demo-32"}.get(symbol, symbol)
+    seed = int.from_bytes(hashlib.sha256(scenario.encode()).digest()[:4], "big")
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(end=pd.Timestamp.now().normalize(), periods=160)
+    price = 1000 if symbol in ["RELIANCE", "TCS"] else 500
     data = []
-    for i, date in enumerate(dates):
-        # Simulate realistic price movements
-        price_change = np.random.normal(0, 0.02)  # 2% daily volatility
-        base_price *= (1 + price_change)
-        
-        high = base_price * (1 + abs(np.random.normal(0, 0.01)))
-        low = base_price * (1 - abs(np.random.normal(0, 0.01)))
-        open_price = base_price * (1 + np.random.normal(0, 0.005))
-        
+    for date in dates:
+        open_price = price
+        price *= 1 + rng.normal(0, 0.02)
         data.append({
             "date": date.strftime("%Y-%m-%d"),
             "open": round(open_price, 2),
-            "high": round(high, 2),
-            "low": round(low, 2),
-            "close": round(base_price, 2),
-            "volume": int(np.random.uniform(1000000, 5000000))
+            "high": round(max(open_price, price) * (1 + abs(rng.normal(0, 0.01))), 2),
+            "low": round(min(open_price, price) * (1 - abs(rng.normal(0, 0.01))), 2),
+            "close": round(price, 2),
+            "volume": int(rng.uniform(1000000, 5000000)),
         })
-    
     return data
 
 # --- INDICATOR DIRECTION DETECTION ---
@@ -380,16 +318,18 @@ class StockSignal(BaseModel):
     change: Optional[float] = None
     change_percent: Optional[float] = None
     volume: Optional[int] = None
-    signal: str
+    signal: Literal["BUY", "SELL", "HOLD"]
     indicators: StockIndicator
     timestamp: Optional[str] = None
 
 class StockSignalsResponse(BaseModel):
+    data_mode: Literal["mock", "live"] = DATA_MODE
     buy_signals: List[StockSignal]
     sell_signals: List[StockSignal]
     hold_signals: List[StockSignal]
 
 class SystemStatus(BaseModel):
+    data_mode: Literal["mock", "live"] = DATA_MODE
     zerodha_connected: bool
     websocket_active: bool
     stocks_monitored: int
@@ -417,10 +357,10 @@ class ConnectionManager:
             self.active_connections.remove(websocket)
 
     async def broadcast(self, message: str):
-        for connection in self.active_connections:
+        for connection in self.active_connections.copy():
             try:
                 await connection.send_text(message)
-            except:
+            except Exception:
                 # Remove disconnected websockets
                 if connection in self.active_connections:
                     self.active_connections.remove(connection)
@@ -428,7 +368,23 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 # --- FASTAPI APP ---
-app = FastAPI(title="Stock Screener API", version="1.0.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    initialize_stock_data()
+    app.state.event_loop = asyncio.get_running_loop()
+    start_kite_ticker()
+    task = asyncio.create_task(broadcast_live_updates())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        if kws:
+            kws.close()
+
+
+app = FastAPI(title="Stock Screener API", version="1.0.0", lifespan=lifespan)
 
 # Add CORS middleware
 app.add_middleware(
@@ -446,6 +402,10 @@ def initialize_stock_data():
     
     print("Initializing stock data...")
     
+    historical_data.clear()
+    indicators.clear()
+    buy_stocks_list = buy_stocks[["tradingsymbol", "instrument_token", "name"]].to_dict("records")
+
     # Load sell stocks from holdings first
     load_sell_stocks_from_holdings()
     
@@ -631,7 +591,11 @@ async def get_holdings_stocks():
             print(f"❌ {symbol} missing indicators (token: {token})")
     
     print(f"Returning {len(holdings_signals)} holdings signals")
-    return {"holdings": holdings_signals}
+    return {"holdings": holdings_signals, "data_mode": DATA_MODE}
+
+@app.get("/api/stocks/popular")
+async def get_popular_stocks():
+    return {"stocks": buy_stocks_list, "data_mode": DATA_MODE}
 
 @app.get("/api/stocks/{symbol}")
 async def get_stock_details(symbol: str):
@@ -640,15 +604,16 @@ async def get_stock_details(symbol: str):
     stock = next((s for s in all_stocks if s["tradingsymbol"] == symbol), None)
     
     if not stock:
-        return {"error": "Stock not found"}
+        raise HTTPException(status_code=404, detail="Stock not found")
     
     token = stock["instrument_token"]
     if token not in indicators:
-        return {"error": "Stock data not available"}
+        raise HTTPException(status_code=404, detail="Stock data not available")
     
     latest = indicators[token]
     return {
         "symbol": symbol,
+        "data_mode": DATA_MODE,
         "name": stock["name"],
         "close": latest["close"],
         "indicators": {
@@ -660,65 +625,27 @@ async def get_stock_details(symbol: str):
     }
 
 @app.get("/api/stocks/{symbol}/history")
-async def get_stock_history(symbol: str, days: int = 30):
-    # Find stock by symbol
-    all_stocks = buy_stocks_list + sell_stocks_list
-    stock = next((s for s in all_stocks if s["tradingsymbol"] == symbol), None)
-    
-    if not stock:
-        return {"error": "Stock not found"}
-    
-    token = stock["instrument_token"]
-    if token not in historical_data:
-        return {"error": "Historical data not available"}
-    
-    df = historical_data[token]
-    # print( "this is the historical data for the stock hehe{symbol} :", df)
-    # print(f"Historical data for {symbol}: {df}")
-    # Get the last 'days' number of records
-    df = df.tail(days)
-    # print(f"Historical data for past {days} days {symbol}: {df}")
-    
-    # Convert DataFrame to a JSON-compatible format
-    history_records = []
-    
-    for index, row in df.iterrows():
-        record = {}
-        for column in df.columns:
-            value = row[column]
-            
-            # Handle different data types
-            if pd.isna(value) or value is None:
-                record[column] = None
-            elif isinstance(value, (np.integer, np.int64)):
-                record[column] = int(value)
-            elif isinstance(value, (np.floating, np.float64)):
-                record[column] = float(value)
-            elif isinstance(value, (np.datetime64, pd.Timestamp)):
-                record[column] = value.isoformat() if hasattr(value, 'isoformat') else str(value)
-            elif isinstance(value, str):
-                record[column] = value
-            else:
-                # Convert any other types to string
-                record[column] = str(value)
-        
-        history_records.append(record)
-    
-    return {
-        "symbol": symbol,
-        "days": days,
-        "history": history_records
-    }
-
-@app.get("/api/stocks/popular")
-async def get_popular_stocks():
-    # Return the buy stocks list as popular stocks
-    return {"stocks": buy_stocks_list}
+async def get_stock_history(symbol: str, days: int = Query(30, ge=1, le=100)):
+    stock = next((s for s in buy_stocks_list + sell_stocks_list if s["tradingsymbol"] == symbol), None)
+    if not stock or stock["instrument_token"] not in historical_data:
+        raise HTTPException(status_code=404, detail="Stock history not found")
+    history = historical_data[stock["instrument_token"]]
+    records = []
+    for _, row in history.tail(days).iloc[::-1].iterrows():
+        def number(key):
+            return None if pd.isna(row[key]) else float(row[key])
+        records.append({
+            "date": pd.Timestamp(row["date"]).isoformat(),
+            **{key: number(key) for key in ["open", "high", "low", "close", "change", "change_percent"]},
+            "volume": int(row["volume"]),
+            "indicators": {key: number(key) for key in ["rsi", "ma_44", "bb_upper", "bb_lower"]},
+        })
+    return {"symbol": symbol, "days": days, "data_mode": DATA_MODE, "history": records}
 
 # --- WEBSOCKET ENDPOINTS ---
 # KiteTicker instance
 kws = None
-if api_key_tapan and access_token_tapan:
+if DATA_MODE == "live":
     kws = KiteTicker(api_key_tapan, access_token_tapan)
 
 def on_ticks(ws, ticks):
@@ -726,20 +653,24 @@ def on_ticks(ws, ticks):
     for tick in ticks:
         # Convert tick data to LiveStockUpdate format
         try:
+            stock = next((s for s in buy_stocks_list + sell_stocks_list if s["instrument_token"] == tick["instrument_token"]), None)
+            if stock is None:
+                continue
             update = LiveStockUpdate(
-                symbol=tick.get("tradingsymbol", ""),
+                symbol=stock["tradingsymbol"],
                 price=tick.get("last_price", 0),
                 change=tick.get("change", 0),
                 change_percent=tick.get("change_percent", 0),
                 volume=tick.get("volume", 0),
-                signal="LIVE",  # We'll update this based on analysis if needed
+                signal=apply_trading_logic_with_direction(indicators[stock["instrument_token"]], historical_data[stock["instrument_token"]]),
                 timestamp=datetime.now().isoformat()
             )
             # Broadcast to all connected clients
-            asyncio.create_task(manager.broadcast(json.dumps({
+            asyncio.run_coroutine_threadsafe(manager.broadcast(json.dumps({
                 "type": "tick_update",
-                "data": update.model_dump()
-            })))
+                "data": update.model_dump(),
+                "data_mode": DATA_MODE,
+            })), app.state.event_loop)
         except Exception as e:
             print(f"Error processing tick: {e}")
 
@@ -780,7 +711,7 @@ def start_kite_ticker():
         ticker_thread.start()
         print("KiteTicker thread started")
     else:
-        print("KiteTicker not initialized - missing API credentials")
+        print("Mock mode: KiteTicker disabled")
 
 @app.websocket("/ws/live")
 async def websocket_live_data(websocket: WebSocket):
@@ -815,7 +746,7 @@ async def broadcast_live_updates():
     """Background task to broadcast live updates"""
     while True:
         try:
-            if manager.active_connections:
+            if DATA_MODE == "mock" and manager.active_connections:
                 # Get current signals
                 signals = get_stock_signals()  # This is now a regular function
                 
@@ -844,6 +775,7 @@ async def broadcast_live_updates():
                 # Broadcast to all connected clients
                 await manager.broadcast(json.dumps({
                     "type": "live_updates",
+                    "data_mode": DATA_MODE,
                     "data": [update.model_dump() for update in live_updates]  # Use model_dump instead of dict
                 }))
                 
@@ -856,16 +788,7 @@ async def broadcast_live_updates():
         
         await asyncio.sleep(30)  # Update every 30 seconds
 
-# --- STARTUP EVENT ---
-@app.on_event("startup")
-async def startup_event():
-    initialize_stock_data()
-    # Start KiteTicker in a separate thread
-    start_kite_ticker()
-    # Start periodic updates for non-tick data
-    asyncio.create_task(broadcast_live_updates())
-
 # --- MAIN EXECUTION ---
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8000)
