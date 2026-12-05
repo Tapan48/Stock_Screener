@@ -13,6 +13,19 @@ test("offline dashboard, holdings and watchlist filters, history periods and soc
   await expect(watchlist.locator("tbody tr")).toHaveCount(7);
   const rows = (section: typeof holdings) => section.locator("tbody tr");
   const filter = (section: typeof holdings, name: string) => section.getByRole("radio", { name, exact: true });
+  // Holdings show position totals and per-row quantity, cost and P&L; the watchlist does not.
+  for (const label of ["Invested", "Current value", "Total P&L", "Today's P&L"]) {
+    await expect(holdings.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(watchlist.getByText("Total P&L", { exact: true })).toHaveCount(0);
+  const cell = (symbol: string, column: string) => {
+    const index = ["Symbol", "Signal", "Price", "Qty", "Avg cost", "P&L"].indexOf(column);
+    return holdings.locator("tbody tr", { hasText: symbol }).locator("td").nth(index);
+  };
+  await expect(cell("SBIN", "Qty")).toHaveText("20");
+  await expect(cell("RELIANCE", "Avg cost")).toHaveText("₹1,000.00");
+  await expect(cell("SBIN", "P&L")).toContainText("+₹");
+  await expect(page.locator("main")).not.toContainText("NaN");
   // Holdings: SELL first, BUY reads as "Add more".
   await expect(rows(holdings).first()).toContainText("SBIN");
   await expect(rows(holdings).first().locator("td").nth(1)).toHaveText("SELL");

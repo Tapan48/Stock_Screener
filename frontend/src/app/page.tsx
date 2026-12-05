@@ -130,7 +130,50 @@ type Section = {
   // The signal rules are the same for every stock; each section words them for its own context.
   labels: Record<Signal, Label>;
   order: Label[];
+  showPosition?: boolean;
 };
+
+type Position = { qty: number; avg: number; invested: number; value: number; pnl: number; pnlPercent: number; day: number | null };
+
+// P&L uses the live `close`, so it moves with every price tick.
+function getPosition(stock: StockData): Position | null {
+  const qty = stock.quantity;
+  const avg = stock.average_price;
+  if (!qty || !avg) return null;
+  const invested = qty * avg;
+  const value = qty * stock.close;
+  const day = stock.previous_close ? qty * (stock.close - stock.previous_close) : null;
+  return { qty, avg, invested, value, pnl: value - invested, pnlPercent: ((value - invested) / invested) * 100, day };
+}
+
+const inr = (value: number) =>
+  `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signedInr = (value: number) => `${value >= 0 ? "+" : "-"}${inr(Math.abs(value))}`;
+const pnlClass = (value: number) => (value >= 0 ? "text-green-700" : "text-red-600");
+
+function PositionSummary({ positions }: { positions: Position[] }) {
+  const invested = positions.reduce((sum, p) => sum + p.invested, 0);
+  const value = positions.reduce((sum, p) => sum + p.value, 0);
+  const pnl = value - invested;
+  const days = positions.flatMap((p) => (p.day === null ? [] : [p.day]));
+  const day = days.reduce((sum, d) => sum + d, 0);
+  const items = [
+    { label: "Invested", value: inr(invested) },
+    { label: "Current value", value: inr(value) },
+    { label: "Total P&L", value: `${signedInr(pnl)} (${invested ? ((pnl / invested) * 100).toFixed(2) : "0.00"}%)`, tone: pnlClass(pnl) },
+    { label: "Today's P&L", value: days.length ? signedInr(day) : "—", tone: days.length ? pnlClass(day) : "" },
+  ];
+  return (
+    <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+      {items.map((item) => (
+        <div key={item.label} className="rounded-md border p-3">
+          <dt className="text-sm text-gray-500">{item.label}</dt>
+          <dd className={`text-lg font-semibold ${item.tone ?? ""}`}>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 const SECTIONS: Section[] = [
   {
@@ -139,6 +182,7 @@ const SECTIONS: Section[] = [
     empty: "No holdings found.",
     labels: { SELL: "SELL", HOLD: "HOLD", BUY: "Add more" },
     order: ["SELL", "Add more", "HOLD"],
+    showPosition: true,
   },
   {
     source: "watchlist",
@@ -184,6 +228,9 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
         </ToggleGroup>
       </CardHeader>
       <CardContent>
+        {section.showPosition && (
+          <PositionSummary positions={stocks.flatMap((stock) => getPosition(stock) ?? [])} />
+        )}
         <div className="rounded-md border overflow-x-auto">
           <Table>
             <TableHeader>
@@ -191,6 +238,13 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
                 <TableHead>Symbol</TableHead>
                 <TableHead>Signal</TableHead>
                 <TableHead>Price</TableHead>
+                {section.showPosition && (
+                  <>
+                    <TableHead>Qty</TableHead>
+                    <TableHead>Avg cost</TableHead>
+                    <TableHead>P&amp;L</TableHead>
+                  </>
+                )}
                 <TableHead>Volume</TableHead>
                 <TableHead>RSI</TableHead>
                 <TableHead>MA44</TableHead>
@@ -201,7 +255,7 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
             <TableBody>
               {visible.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center">
+                  <TableCell colSpan={section.showPosition ? 11 : 8} className="text-center">
                     {rows.length === 0 ? section.empty : "No stocks match this filter."}
                   </TableCell>
                 </TableRow>
@@ -215,6 +269,7 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
                     <Badge variant={badgeVariant(label)}>{label}</Badge>
                   </TableCell>
                   <TableCell>₹{(stock.close || 0).toLocaleString("en-IN")}</TableCell>
+                  {section.showPosition && <PositionCells position={getPosition(stock)} />}
                   <TableCell>{(stock.volume || 0).toLocaleString("en-IN")}</TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-1">
@@ -236,5 +291,27 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function PositionCells({ position }: { position: Position | null }) {
+  if (!position) {
+    return (
+      <>
+        <TableCell>—</TableCell>
+        <TableCell>—</TableCell>
+        <TableCell>—</TableCell>
+      </>
+    );
+  }
+  return (
+    <>
+      <TableCell>{position.qty.toLocaleString("en-IN")}</TableCell>
+      <TableCell>{inr(position.avg)}</TableCell>
+      <TableCell className={pnlClass(position.pnl)}>
+        <div>{signedInr(position.pnl)}</div>
+        <div className="text-xs">{position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%</div>
+      </TableCell>
+    </>
   );
 }
