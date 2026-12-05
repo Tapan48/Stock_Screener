@@ -11,6 +11,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Signal, StockData, StockSignals, StockSource, fetchStockSignals } from "@/lib/api";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useKiteStatusUpdate } from "@/components/kite-connection";
 import { DataModeNotice } from "@/components/data-mode-notice";
 import Link from "next/link";
@@ -113,36 +114,74 @@ export default function Home() {
       {showTables && SECTIONS.map((section) => (
         <StockSection
           key={section.source}
-          {...section}
-          stocks={sortBySignal(allStocks.filter((stock) => stock.source === section.source), section.order)}
+          section={section}
+          stocks={allStocks.filter((stock) => stock.source === section.source)}
         />
       ))}
     </main>
   );
 }
 
-const SECTIONS: { source: StockSource; title: string; empty: string; order: Signal[] }[] = [
-  { source: "holding", title: "My holdings", empty: "No holdings found.", order: ["SELL", "BUY", "HOLD"] },
-  { source: "watchlist", title: "Watchlist", empty: "No watchlist stocks.", order: ["BUY", "SELL", "HOLD"] },
+type Label = "SELL" | "HOLD" | "Add more" | "BUY" | "Wait";
+type Section = {
+  source: StockSource;
+  title: string;
+  empty: string;
+  // The signal rules are the same for every stock; each section words them for its own context.
+  labels: Record<Signal, Label>;
+  order: Label[];
+};
+
+const SECTIONS: Section[] = [
+  {
+    source: "holding",
+    title: "My holdings",
+    empty: "No holdings found.",
+    labels: { SELL: "SELL", HOLD: "HOLD", BUY: "Add more" },
+    order: ["SELL", "Add more", "HOLD"],
+  },
+  {
+    source: "watchlist",
+    title: "Watchlist",
+    empty: "No watchlist stocks.",
+    // You can't sell a stock you don't own, so SELL here just means "not yet".
+    labels: { BUY: "BUY", HOLD: "Wait", SELL: "Wait" },
+    order: ["BUY", "Wait"],
+  },
 ];
 
-function sortBySignal(stocks: StockData[], order: Signal[]) {
-  return [...stocks].sort((a, b) => order.indexOf(a.signal) - order.indexOf(b.signal) || a.symbol.localeCompare(b.symbol));
+function badgeVariant(label: Label) {
+  if (label === "SELL") return "destructive";
+  if (label === "BUY" || label === "Add more") return "default";
+  return "secondary";
 }
 
-function StockSection({ title, empty, order, stocks }: { title: string; empty: string; order: Signal[]; stocks: StockData[] }) {
-  const counts = order
-    .map((signal) => ({ signal, count: stocks.filter((stock) => stock.signal === signal).length }))
-    .filter(({ count }) => count > 0);
+function StockSection({ section, stocks }: { section: Section; stocks: StockData[] }) {
+  const [filter, setFilter] = useState("all");
+  const rows = stocks
+    .map((stock) => ({ stock, label: section.labels[stock.signal] }))
+    .sort((a, b) => section.order.indexOf(a.label) - section.order.indexOf(b.label) || a.stock.symbol.localeCompare(b.stock.symbol));
+  const visible = filter === "all" ? rows : rows.filter((row) => row.label === filter);
+  const count = (label: Label) => rows.filter((row) => row.label === label).length;
+  const itemClass = "px-4 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800";
+
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <h2 className="text-xl font-semibold">{title} ({stocks.length})</h2>
-        <div className="flex gap-2">
-          {counts.map(({ signal, count }) => (
-            <Badge key={signal} variant={badgeVariant(signal)}>{count} {signal}</Badge>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
+        <h2 className="text-xl font-semibold">{section.title} ({stocks.length})</h2>
+        <ToggleGroup
+          type="single"
+          value={filter}
+          onValueChange={(value) => value && setFilter(value)}
+          aria-label={`Filter ${section.title}`}
+        >
+          <ToggleGroupItem value="all" className={itemClass}>All ({rows.length})</ToggleGroupItem>
+          {section.order.map((label) => (
+            <ToggleGroupItem key={label} value={label} className={itemClass}>
+              {label} ({count(label)})
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       </CardHeader>
       <CardContent>
         <div className="rounded-md border overflow-x-auto">
@@ -160,16 +199,20 @@ function StockSection({ title, empty, order, stocks }: { title: string; empty: s
               </TableRow>
             </TableHeader>
             <TableBody>
-              {stocks.length === 0 && (
-                <TableRow><TableCell colSpan={8} className="text-center">{empty}</TableCell></TableRow>
+              {visible.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center">
+                    {rows.length === 0 ? section.empty : "No stocks match this filter."}
+                  </TableCell>
+                </TableRow>
               )}
-              {stocks.map((stock) => (
+              {visible.map(({ stock, label }) => (
                 <TableRow key={stock.symbol} className="hover:bg-gray-50">
                   <TableCell className="font-medium">
                     <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
                   </TableCell>
                   <TableCell>
-                    <Badge variant={badgeVariant(stock.signal)}>{stock.signal}</Badge>
+                    <Badge variant={badgeVariant(label)}>{label}</Badge>
                   </TableCell>
                   <TableCell>₹{(stock.close || 0).toLocaleString("en-IN")}</TableCell>
                   <TableCell>{(stock.volume || 0).toLocaleString("en-IN")}</TableCell>
@@ -194,8 +237,4 @@ function StockSection({ title, empty, order, stocks }: { title: string; empty: s
       </CardContent>
     </Card>
   );
-}
-
-function badgeVariant(signal: Signal) {
-  return signal === "BUY" ? "default" : signal === "SELL" ? "destructive" : "secondary";
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("offline dashboard, holdings and watchlist sections, history periods and socket cleanup", async ({ page, request }) => {
+test("offline dashboard, holdings and watchlist filters, history periods and socket cleanup", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
@@ -11,10 +11,28 @@ test("offline dashboard, holdings and watchlist sections, history periods and so
   const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: "Watchlist (7)" }) });
   await expect(holdings.locator("tbody tr")).toHaveCount(3);
   await expect(watchlist.locator("tbody tr")).toHaveCount(7);
-  await expect(holdings.locator("tbody tr").first()).toContainText("SBIN");
-  await expect(holdings.locator("tbody tr").first().locator("td").nth(1)).toHaveText("SELL");
-  await expect(watchlist.locator("tbody tr").first()).toContainText("INFY");
-  await expect(watchlist.locator("tbody tr").first().locator("td").nth(1)).toHaveText("BUY");
+  const rows = (section: typeof holdings) => section.locator("tbody tr");
+  const filter = (section: typeof holdings, name: string) => section.getByRole("radio", { name, exact: true });
+  // Holdings: SELL first, BUY reads as "Add more".
+  await expect(rows(holdings).first()).toContainText("SBIN");
+  await expect(rows(holdings).first().locator("td").nth(1)).toHaveText("SELL");
+  await expect(filter(holdings, "Add more (0)")).toBeVisible();
+  await filter(holdings, "SELL (1)").click();
+  await expect(rows(holdings)).toHaveCount(1);
+  await filter(holdings, "HOLD (2)").click();
+  await expect(rows(holdings)).toHaveCount(2);
+  await filter(holdings, "All (3)").click();
+  await expect(rows(holdings)).toHaveCount(3);
+  // Watchlist: BUY first; HOLD and SELL both read as "Wait".
+  await expect(rows(watchlist).first()).toContainText("INFY");
+  await filter(watchlist, "BUY (1)").click();
+  await expect(rows(watchlist)).toHaveCount(1);
+  await expect(rows(watchlist).first().locator("td").nth(1)).toHaveText("BUY");
+  await filter(watchlist, "Wait (6)").click();
+  await expect(rows(watchlist)).toHaveCount(6);
+  expect(new Set(await rows(watchlist).locator("td:nth-child(2)").allTextContents())).toEqual(new Set(["Wait"]));
+  await filter(watchlist, "All (7)").click();
+  await expect(rows(watchlist)).toHaveCount(7);
   await expect.poll(async () => (await (await request.get("http://127.0.0.1:18000/health")).json()).websocket_active).toBe(true);
   await page.getByRole("link", { name: "INFY", exact: true }).click();
   await expect(page.getByText("INFY Historical Data", { exact: true })).toBeVisible();
