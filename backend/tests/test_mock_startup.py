@@ -22,7 +22,7 @@ class MockStartupTests(unittest.TestCase):
         # Ignore any real credentials on the developer's machine.
         cls.environment = patch.dict(os.environ, {
             "DATA_MODE": "mock", "API_KEY_TAPAN": "test-key", "ACCESS_TOKEN_TAPAN": "test-token",
-            "ALLOW_LAN": "", "LAN_HOST": "", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": "",
+            "ALLOW_LAN": "", "LAN_HOST": "", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": "", "APP_PASSWORD": "", "APP_SESSION_SECRET": "test-secret",
         })
         cls.environment.start()
         # A successful startup must not open an outbound network connection.
@@ -215,6 +215,30 @@ class MockStartupTests(unittest.TestCase):
         )
         # Off unless both settings are given (this test run has none).
         self.assertFalse(main.telegram.enabled)
+
+    def test_password_login_guards_the_real_app(self):
+        main = self.main
+        from starlette.websockets import WebSocketDisconnect
+        origin = main.auth.frontend_url
+        # Off in this test run, so the app is open as before.
+        self.assertFalse(main.app_auth.enabled)
+        self.assertIn("holdings", self.client.get("/health").json())
+        with patch.object(main.app_auth, "password", "test-pass"):
+            self.assertEqual(self.client.get("/health").json(), {"status": "ok", "data_mode": "mock"})
+            denied = self.client.get("/api/stocks/signals", headers={"origin": origin})
+            self.assertEqual(denied.status_code, 401)
+            self.assertTrue(denied.json()["login_required"])
+            self.assertEqual(denied.headers["access-control-allow-origin"], origin)
+            self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "WIPRO"}).status_code, 401)
+            self.assertEqual(self.client.get("/api/auth/kite/status").status_code, 401)
+            with self.assertRaises(WebSocketDisconnect):
+                with self.client.websocket_connect("/ws/live", headers={"origin": origin}) as ws:
+                    ws.receive_json()
+            self.assertEqual(self.client.post("/api/app-auth/login", json={"password": "test-pass"}).status_code, 204)
+            self.assertEqual(self.client.get("/api/stocks/signals").status_code, 200)
+            with self.client.websocket_connect("/ws/live", headers={"origin": origin}) as ws:
+                self.assertEqual(ws.receive_json()["type"], "initial_data")
+        self.client.cookies.clear()
 
     def test_live_candle_is_appended_on_a_new_day(self):
         main = self.main

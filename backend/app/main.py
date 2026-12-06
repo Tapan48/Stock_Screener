@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from kiteconnect import KiteTicker
 from kiteconnect.exceptions import TokenException
 from kite_auth import KiteSession, auth_router, now_ist
+from app_auth import AppAuth, AppAuthGate
 from telegram_alerts import SignalWatch, TelegramBot
 from typing import List, Optional, Literal
 import asyncio
@@ -662,8 +663,24 @@ ALERT_DASHBOARD_URL = sorted(LAN_ORIGINS)[0] if LAN_ORIGINS else auth.frontend_u
 if telegram.enabled:
     print("Telegram alerts on." if DATA_MODE == "live" else "Telegram alerts need DATA_MODE=live: demo signals never change.")
 
+# Password login (optional): with APP_PASSWORD set, the dashboard, API and WebSockets need it.
+app_auth = AppAuth(
+    os.getenv("APP_PASSWORD"),
+    secret=os.getenv("APP_SESSION_SECRET"),
+    secret_path=APP_DIR / ".app-session-secret",
+    days=float(os.getenv("APP_SESSION_DAYS", "30")),
+    secure=urlsplit(auth.frontend_url).scheme == "https",
+)
+if app_auth.enabled:
+    print("Password login on.")
+elif LAN_ORIGINS:
+    print("Warning: phone access is on without APP_PASSWORD, so anyone on this Wi-Fi can open the dashboard.")
+
 app = FastAPI(title="Stock Screener API", version="1.0.0", lifespan=lifespan)
 app.include_router(auth_router(auth))
+app.include_router(app_auth.router())
+# Added before CORS so CORS wraps it: the browser can then read its 401 and show the login page.
+app.add_middleware(AppAuthGate, auth=app_auth)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
@@ -836,6 +853,9 @@ async def root():
 
 @app.get("/health")
 async def health_check():
+    # With a password set, /health stays open but no longer reveals holdings or watchlist sizes.
+    if app_auth.enabled:
+        return {"status": "ok", "data_mode": DATA_MODE}
     return SystemStatus(
         zerodha_connected=auth.connected if DATA_MODE == "live" else False,
         websocket_active=len(manager.active_connections) > 0,

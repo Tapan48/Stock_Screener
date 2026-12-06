@@ -41,3 +41,6 @@ Thumbs.db
 
 # Logs
 *.log 
+
+# Password-login signing secret (generated on first use)
+.app-session-secret
