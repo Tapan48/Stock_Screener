@@ -12,6 +12,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { HistoricalDataResponse, fetchStockHistory } from "@/lib/api";
 import { DataModeNotice } from "@/components/data-mode-notice";
+import { StockCharts } from "@/components/stock-charts";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -111,6 +112,8 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                 No historical data available
               </div>
             ) : (
+              <>
+              <StockCharts symbol={symbol} history={historicalData.history} />
               <div className="rounded-md border overflow-x-auto">
                 <Table>
                   <TableHeader>
@@ -178,6 +181,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                   </TableBody>
                 </Table>
               </div>
+              </>
             )}
           </div>
         </CardContent>

@@ -72,6 +72,11 @@ test("offline dashboard, holdings and watchlist filters, watchlist editing, hist
   await expect(page.getByText("Sample data", { exact: false })).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(30);
   await expect(page.getByRole("columnheader", { name: "RSI", exact: true })).toBeVisible();
+  // Price (with MA44 and Bollinger band) and RSI charts sit above the table.
+  for (const chart of ["INFY price chart", "INFY RSI chart"]) {
+    await expect(page.getByLabel(chart).locator("svg path.recharts-curve").first()).toBeVisible();
+  }
+  await expect(page.getByLabel("INFY price chart")).toContainText("Bollinger band");
   await expect.poll(async () => (await (await request.get("http://127.0.0.1:18000/health")).json()).websocket_active).toBe(false);
   for (const days of [60, 90, 30]) {
     await page.getByRole("radio", { name: `${days} Days`, exact: true }).click();
