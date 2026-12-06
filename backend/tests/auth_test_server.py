@@ -1,6 +1,7 @@
 """Browser-test-only server. All broker calls are fake; never deploy this module."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import socket
 import sys
@@ -10,10 +11,13 @@ from urllib.parse import parse_qs, urlencode
 from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+_fixture_dir = tempfile.TemporaryDirectory(prefix="stock-screener-auth-test-")
+# Never read or write the developer's saved watchlist: start from the default list.
+os.environ["WATCHLIST_FILE"] = str(Path(_fixture_dir.name) / "watchlist.json")
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import main
 
-_fixture_dir = tempfile.TemporaryDirectory(prefix="stock-screener-auth-test-")
 _catalogue = json.loads((main.APP_DIR / "demo_instruments.json").read_text())
 main.APP_DIR = Path(_fixture_dir.name)
 main.auth.path = main.APP_DIR / ".kite-session.json"
