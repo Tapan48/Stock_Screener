@@ -119,15 +119,31 @@ a demo never overwrites your saved list.
 
 ## Signal alerts
 
-While the dashboard is open, a pop-up appears with a short chime (and a buzz on
-Android) when a signal turns into something to act on: a holding turns **SELL** or
-**Add more**, or a watchlist stock turns **BUY**. It shows the reason and price, and
-links to the stock's page. Changes back to HOLD/Wait don't alert. Alerts stay until
-you dismiss them, and the tab title shows the count, e.g. `(2) Stock Screener`.
+You get an alert when a signal turns into something to act on: a holding turns
+**SELL** or **Add more**, or a watchlist stock turns **BUY**. The alert shows the
+reason and price and links to the stock's page. Changes back to HOLD/Wait don't alert.
 
-Alerts come only from the open dashboard page: with the page closed or the phone
-locked, nothing arrives. Browsers may keep the chime silent until you tap the page
-once.
+**On your phone, through Telegram** (works with the dashboard closed and the phone
+locked, as a normal notification):
+
+1. In Telegram, message **@BotFather**, send `/newbot` and copy the token.
+2. Add it to `backend/app/.env`: `TELEGRAM_BOT_TOKEN=...`
+3. Open your new bot in Telegram and send it any message.
+4. Run `python backend/app/telegram_alerts.py`. It prints `TELEGRAM_CHAT_ID=...`;
+   add that line to `.env`.
+5. Run it again: you get a test message. Restart the backend.
+
+The backend checks every `SIGNAL_REFRESH_SECONDS` (60 s) in live mode and sends one
+message per check. It needs the backend running on your Mac and Kite connected; a
+change that happened while it was stopped is sent at the first check after you
+reconnect. Demo mode never changes signals, so it sends nothing. Each message (symbol,
+signal, price and reason; no quantities or P&L) goes through Telegram's servers.
+Keep the bot token in `.env` only.
+
+**In the dashboard:** while it's open, the same alerts pop up with a short chime
+(and a buzz on Android) and stay until you dismiss them; the tab title shows the
+count, e.g. `(2) Stock Screener`. Browsers may keep the chime silent until you tap
+the page once.
 
 ## Use it on your phone
 
