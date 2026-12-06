@@ -187,6 +187,45 @@ page; after logging in you stay logged in on that device for 30 days
 
 Set a password before putting the app anywhere other people can reach it.
 
+## Deploy on a server (live mode)
+
+The `deploy/` folder runs live mode with Docker on a Linux server behind HTTPS. It is
+set up for an Oracle Always Free VM that already serves other apps: that server's Caddy
+owns ports 80/443 and forwards one hostname to these containers over the internal
+`ticket-edge` Docker network. Nothing here publishes a port.
+
+1. Point a hostname at the server, e.g. a free `your-name.duckdns.org`.
+2. In the Kite developer console, set the redirect URL to
+   `https://your-name.duckdns.org/api/auth/kite/callback`. Kite allows one redirect URL,
+   so Connect Kite then works only through the server.
+3. Set a long `APP_PASSWORD` (16+ random characters) in `backend/app/.env`, then create
+   the server's settings. This prints no values:
+
+   ```bash
+   python3 deploy/make_env.py --host your-name.duckdns.org   # writes .env.prod (mode 600)
+   ```
+
+4. On the server: clone the repo, copy `.env.prod` into it, and start it:
+
+   ```bash
+   sudo sh deploy/release.sh     # build, start, wait until healthy
+   ```
+
+5. Add the hostname to the front Caddy so it forwards to the containers:
+
+   ```
+   your-name.duckdns.org {
+   	@backend path /api/* /ws/* /health
+   	reverse_proxy @backend screener-api:8000
+   	reverse_proxy screener-web:3000
+   }
+   ```
+
+Updating later: `git pull && sudo sh deploy/release.sh`. Logs: `sudo sh deploy/compose.sh logs -f api`.
+The watchlist and the day's Kite session live in the `screener_data` volume, so they
+survive restarts. The containers run read-only, as a non-root user, with no Linux
+capabilities.
+
 ## Verification
 
 From the root, with the virtual environment active:
