@@ -10,14 +10,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Signal, StockData, StockSignals, StockSource, fetchStockSignals } from "@/lib/api";
+import {
+  InstrumentMatch, Signal, StockData, StockSignals, StockSource,
+  addToWatchlist, fetchStockSignals, removeFromWatchlist, searchInstruments,
+} from "@/lib/api";
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useKiteStatusUpdate } from "@/components/kite-connection";
 import { DataModeNotice } from "@/components/data-mode-notice";
 import Link from "next/link";
 import { WebSocketManager } from "@/lib/websocket";
-import { Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Minus, TrendingDown, TrendingUp, X } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
 export default function Home() {
   const updateKiteStatus = useKiteStatusUpdate();
@@ -76,6 +80,13 @@ export default function Home() {
     };
   }, [updateKiteStatus]);
 
+  // Watchlist edits also arrive over the WebSocket; refetching keeps the page right if it is down.
+  const refreshSignals = useCallback(async () => {
+    const signals = await fetchStockSignals();
+    setStockSignals(signals);
+    setLastUpdate(new Date().toLocaleTimeString());
+  }, []);
+
   const allStocks = [
     ...stockSignals.buy_signals,
     ...stockSignals.sell_signals,
@@ -116,6 +127,7 @@ export default function Home() {
           key={section.source}
           section={section}
           stocks={allStocks.filter((stock) => stock.source === section.source)}
+          onChange={refreshSignals}
         />
       ))}
     </main>
@@ -131,6 +143,7 @@ type Section = {
   labels: Record<Signal, Label>;
   order: Label[];
   showPosition?: boolean;
+  editable?: boolean;
 };
 
 type Position = { qty: number; avg: number; invested: number; value: number; pnl: number; pnlPercent: number; day: number | null };
@@ -191,6 +204,7 @@ const SECTIONS: Section[] = [
     // You can't sell a stock you don't own, so SELL here just means "not yet".
     labels: { BUY: "BUY", HOLD: "Wait", SELL: "Wait" },
     order: ["BUY", "Wait"],
+    editable: true,
   },
 ];
 
@@ -200,8 +214,23 @@ function badgeVariant(label: Label) {
   return "secondary";
 }
 
-function StockSection({ section, stocks }: { section: Section; stocks: StockData[] }) {
+function StockSection({ section, stocks, onChange }: { section: Section; stocks: StockData[]; onChange: () => Promise<void> }) {
   const [filter, setFilter] = useState("all");
+  const [removing, setRemoving] = useState("");
+  const [removeError, setRemoveError] = useState("");
+  const columns = 8 + (section.showPosition ? 3 : 0) + (section.editable ? 1 : 0);
+  const remove = async (symbol: string) => {
+    setRemoving(symbol);
+    setRemoveError("");
+    try {
+      await removeFromWatchlist(symbol);
+      await onChange();
+    } catch (error) {
+      setRemoveError(error instanceof Error ? error.message : `Could not remove ${symbol}.`);
+    } finally {
+      setRemoving("");
+    }
+  };
   const rows = stocks
     .map((stock) => ({ stock, label: section.labels[stock.signal] }))
     .sort((a, b) => section.order.indexOf(a.label) - section.order.indexOf(b.label) || a.stock.symbol.localeCompare(b.stock.symbol));
@@ -231,6 +260,8 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
         {section.showPosition && (
           <PositionSummary positions={stocks.flatMap((stock) => getPosition(stock) ?? [])} />
         )}
+        {section.editable && <WatchlistAdd onAdded={onChange} />}
+        {removeError && <p className="mb-2 text-sm text-red-600" aria-live="polite">{removeError}</p>}
         <div className="rounded-md border overflow-x-auto">
           <Table>
             <TableHeader>
@@ -250,12 +281,13 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
                 <TableHead>MA44</TableHead>
                 <TableHead>BB Upper</TableHead>
                 <TableHead>BB Lower</TableHead>
+                {section.editable && <TableHead><span className="sr-only">Remove</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {visible.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={section.showPosition ? 11 : 8} className="text-center">
+                  <TableCell colSpan={columns} className="text-center">
                     {rows.length === 0 ? section.empty : "No stocks match this filter."}
                   </TableCell>
                 </TableRow>
@@ -284,6 +316,20 @@ function StockSection({ section, stocks }: { section: Section; stocks: StockData
                   <TableCell>₹{(stock.indicators?.ma_44 || 0).toLocaleString("en-IN")}</TableCell>
                   <TableCell>₹{(stock.indicators?.bb_upper || 0).toLocaleString("en-IN")}</TableCell>
                   <TableCell>₹{(stock.indicators?.bb_lower || 0).toLocaleString("en-IN")}</TableCell>
+                  {section.editable && (
+                    <TableCell>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${stock.symbol} from watchlist`}
+                        title={`Remove ${stock.symbol} from watchlist`}
+                        disabled={removing === stock.symbol}
+                        onClick={() => remove(stock.symbol)}
+                      >
+                        <X className="w-4 h-4" />
+                      </Button>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -313,5 +359,68 @@ function PositionCells({ position }: { position: Position | null }) {
         <div className="text-xs">{position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%</div>
       </TableCell>
     </>
+  );
+}
+
+function WatchlistAdd({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<InstrumentMatch[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (!text) {
+      setMatches([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      searchInstruments(text, controller.signal).then((data) => setMatches(data.results)).catch(() => {});
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const symbol = query.trim().toUpperCase();
+    if (!symbol) return;
+    setBusy(true);
+    setError("");
+    try {
+      await addToWatchlist(symbol);
+      setQuery("");
+      setMatches([]);
+      await onAdded();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : `Could not add ${symbol}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mb-4 flex flex-wrap items-center gap-2">
+      <label htmlFor="watchlist-add" className="text-sm font-medium">Add stock</label>
+      <input
+        id="watchlist-add"
+        list="watchlist-matches"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="NSE symbol or company, e.g. WIPRO"
+        autoComplete="off"
+        className="w-72 rounded-md border px-3 py-2 text-sm"
+      />
+      <datalist id="watchlist-matches">
+        {matches.map((match) => (
+          <option key={match.tradingsymbol} value={match.tradingsymbol}>{match.name}</option>
+        ))}
+      </datalist>
+      <Button type="submit" disabled={busy || !query.trim()}>{busy ? "Adding…" : "Add"}</Button>
+      {error && <p className="w-full text-sm text-red-600" aria-live="polite">{error}</p>}
+    </form>
   );
 }

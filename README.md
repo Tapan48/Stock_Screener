@@ -97,6 +97,18 @@ See [Kite's login documentation](https://kite.trade/docs/connect/v3/user/) for t
 request-token exchange. Authentication is independent of market hours; testing
 actual price ticks still requires an active feed.
 
+## Watchlist
+
+The **Watchlist** section shows stocks you don't own yet, checked for BUY signals.
+Edit it from the dashboard: type a symbol or company name in **Add stock**, pick a
+match and click **Add**; use the **×** on a row to remove it. Stocks you already hold
+appear under **My holdings** instead and can't be added.
+
+In live mode, changes are saved to `backend/app/watchlist.json` (ignored by Git) and
+reloaded on restart. Delete that file to go back to the default list in `main.py`
+(`DEFAULT_WATCHLIST`). In mock mode, changes stay in memory and reset on restart, so
+a demo never overwrites your saved list.
+
 ## Verification
 
 From the root, with the virtual environment active:
@@ -141,5 +153,5 @@ routes are not included in the normal application.
 - `backend/app/mom15stocks.py`, `live_ticks.py`: older standalone Kite scripts;
   they are not the dashboard backend and require their own live setup.
 
-Historical replay exists in the legacy script; portfolio-performance backtesting,
-automatic order placement, and configurable watchlists are not implemented.
+Historical replay exists in the legacy script; portfolio-performance backtesting
+and automatic order placement are not implemented.

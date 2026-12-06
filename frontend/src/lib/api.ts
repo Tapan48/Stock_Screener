@@ -58,13 +58,36 @@ export interface HistoricalDataResponse {
   history: HistoricalDataPoint[];
 }
 
+async function failure(response: Response): Promise<Error> {
+  const body = await response.json().catch(() => null);
+  return new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
+}
 async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, { signal });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
-  }
+  if (!response.ok) throw await failure(response);
   return response.json();
+}
+async function send(path: string, method: "POST" | "DELETE", body?: unknown): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) throw await failure(response);
+}
+
+export interface InstrumentMatch {
+  tradingsymbol: string;
+  name: string;
+}
+export function searchInstruments(query: string, signal?: AbortSignal): Promise<{ results: InstrumentMatch[] }> {
+  return request(`/api/watchlist/search?q=${encodeURIComponent(query)}`, signal);
+}
+export function addToWatchlist(symbol: string): Promise<void> {
+  return send("/api/watchlist", "POST", { symbol });
+}
+export function removeFromWatchlist(symbol: string): Promise<void> {
+  return send(`/api/watchlist/${encodeURIComponent(symbol)}`, "DELETE");
 }
 export function fetchStockSignals(signal?: AbortSignal): Promise<StockSignals> {
   return request("/api/stocks/signals", signal);
