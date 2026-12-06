@@ -22,6 +22,7 @@ class MockStartupTests(unittest.TestCase):
         # Ignore any real credentials on the developer's machine.
         cls.environment = patch.dict(os.environ, {
             "DATA_MODE": "mock", "API_KEY_TAPAN": "test-key", "ACCESS_TOKEN_TAPAN": "test-token",
+            "ALLOW_LAN": "", "LAN_HOST": "",
         })
         cls.environment.start()
         # A successful startup must not open an outbound network connection.
@@ -203,6 +204,24 @@ class MockStartupTests(unittest.TestCase):
         self.assertTrue(pd.notna(updated.iloc[-1]["rsi"]))
         # The stored history is untouched until the refresh swaps it in.
         self.assertEqual(len(next(iter(main.historical_data.values()))), len(history))
+
+    def test_phone_access_settings(self):
+        main = self.main
+        detect = MagicMock(return_value="192.168.0.8")
+        # Off by default: nothing extra is trusted and nothing is looked up.
+        self.assertEqual(main.lan_settings(False, None, "http://localhost:3000", detect), (set(), set()))
+        detect.assert_not_called()
+        self.assertEqual(main.lan_settings(True, None, "http://localhost:3000", detect),
+                         ({"192.168.0.8"}, {"http://192.168.0.8:3000"}))
+        self.assertEqual(main.lan_settings(True, " 10.0.0.5 ", "http://localhost:3000", detect),
+                         ({"10.0.0.5"}, {"http://10.0.0.5:3000"}))
+        self.assertEqual(main.lan_settings(True, None, "http://localhost:3000", MagicMock(return_value=None)), (set(), set()))
+        # This test run has phone access off, so other origins stay blocked.
+        self.assertEqual(main.ALLOWED_ORIGINS, {main.auth.frontend_url})
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect):
+            with self.client.websocket_connect("/ws/live", headers={"origin": "http://192.168.0.8:3000"}) as ws:
+                ws.receive_json()
 
     def test_watchlist_search_add_and_remove(self):
         def watchlist():

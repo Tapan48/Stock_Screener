@@ -20,6 +20,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 import hashlib
+import socket
 import tempfile
 
 # Load environment variables
@@ -609,11 +610,42 @@ async def lifespan(app: FastAPI):
                 await task
 
 
+def detect_lan_ip():
+    """This Mac's Wi-Fi/LAN address. Connecting a UDP socket sends no packets; it only picks a route."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("10.255.255.255", 1))
+        return probe.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        probe.close()
+
+
+def lan_settings(allow_lan, lan_host, frontend_url, detect=detect_lan_ip):
+    """Extra trusted hosts and browser origins so a phone on the same Wi-Fi can open the dashboard."""
+    if not allow_lan:
+        return set(), set()
+    host = (lan_host or "").strip() or detect()
+    if not host:
+        print("ALLOW_LAN is on, but this machine's Wi-Fi address was not found. Set LAN_HOST in .env.")
+        return set(), set()
+    frontend = urlsplit(frontend_url)
+    port = f":{frontend.port}" if frontend.port else ""
+    return {host}, {f"{frontend.scheme}://{host}{port}"}
+
+
+ALLOW_LAN = os.getenv("ALLOW_LAN", "").strip().lower() in {"1", "true", "yes"}
+LAN_HOSTS, LAN_ORIGINS = lan_settings(ALLOW_LAN, os.getenv("LAN_HOST"), auth.frontend_url)
+ALLOWED_ORIGINS = {auth.frontend_url} | LAN_ORIGINS
+if LAN_ORIGINS:
+    print(f"Phone access on: open {sorted(LAN_ORIGINS)[0]} on a device on this Wi-Fi.")
+
 app = FastAPI(title="Stock Screener API", version="1.0.0", lifespan=lifespan)
 app.include_router(auth_router(auth))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[auth.frontend_url],
+    allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
@@ -621,7 +653,7 @@ app.add_middleware(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=list({
     "localhost", "127.0.0.1", "[::1]", "testserver",
     urlsplit(auth.callback_url).hostname, urlsplit(auth.frontend_url).hostname,
-}))
+} | LAN_HOSTS))
 
 
 @app.middleware("http")
@@ -1090,7 +1122,7 @@ def start_kite_ticker():
 @app.websocket("/ws/live")
 async def websocket_live_data(websocket: WebSocket):
     origin = websocket.headers.get("origin")
-    if origin and origin != auth.frontend_url:
+    if origin and origin not in ALLOWED_ORIGINS:
         await websocket.close(code=1008)
         return
     await manager.connect(websocket)
@@ -1111,7 +1143,7 @@ async def websocket_live_data(websocket: WebSocket):
 @app.websocket("/ws/signals")
 async def websocket_signals(websocket: WebSocket):
     origin = websocket.headers.get("origin")
-    if origin and origin != auth.frontend_url:
+    if origin and origin not in ALLOWED_ORIGINS:
         await websocket.close(code=1008)
         return
     await manager.connect(websocket)
@@ -1173,4 +1205,5 @@ async def broadcast_live_updates():
 # --- MAIN EXECUTION ---
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    # Listen on the Wi-Fi network only when phone access is switched on.
+    uvicorn.run(app, host="0.0.0.0" if LAN_HOSTS else "127.0.0.1", port=8000)
