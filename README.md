@@ -208,7 +208,7 @@ owns ports 80/443 and forwards one hostname to these containers over the interna
 4. On the server: clone the repo, copy `.env.prod` into it, and start it:
 
    ```bash
-   sh deploy/release.sh          # git pull, build, start, wait until healthy
+   sudo sh deploy/release.sh     # build, start, wait until healthy
    ```
 
 5. Add the hostname to the front Caddy so it forwards to the containers:
@@ -221,7 +221,7 @@ owns ports 80/443 and forwards one hostname to these containers over the interna
    }
    ```
 
-Updating later is `sh deploy/release.sh` again. Logs: `sh deploy/compose.sh logs -f api`.
+Updating later: `git pull && sudo sh deploy/release.sh`. Logs: `sudo sh deploy/compose.sh logs -f api`.
 The watchlist and the day's Kite session live in the `screener_data` volume, so they
 survive restarts. The containers run read-only, as a non-root user, with no Linux
 capabilities.
