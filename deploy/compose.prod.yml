@@ -1,0 +1,79 @@
+# Live mode on the shared Oracle server. No ports are published: the RAG app's Caddy owns
+# 80/443 and reaches these containers over the internal ticket-edge network.
+name: stock-screener
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  read_only: true
+
+services:
+  api:
+    <<: *service
+    image: stock-screener-api:local
+    build:
+      context: ../backend
+    env_file: ../.env.prod
+    environment:
+      WATCHLIST_FILE: /data/watchlist.json
+      KITE_SESSION_FILE: /data/.kite-session.json
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/cache
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - screener_data:/data
+    networks:
+      default:
+      ticket_edge:
+        aliases: [screener-api]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    mem_limit: 768m
+    cpus: 0.75
+
+  web:
+    <<: *service
+    image: stock-screener-web:local
+    build:
+      context: ../frontend
+      args:
+        NEXT_PUBLIC_API_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST in .env.prod}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /srv/web/.next/cache:size=64m,uid=1000,gid=1000
+    networks:
+      default:
+      ticket_edge:
+        aliases: [screener-web]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/login]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    mem_limit: 512m
+    cpus: 0.5
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  ticket_edge:
+    external: true
+    name: ticket-edge
+
+volumes:
+  screener_data:

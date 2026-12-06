@@ -1,0 +1,11 @@
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/.kite-session*
+**/.app-session-secret
+**/watchlist.json
+**/*.ipynb
+**/*.csv
+**/*.log
+tests
