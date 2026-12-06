@@ -11,7 +11,7 @@ import os
 from dotenv import load_dotenv
 from kiteconnect import KiteTicker
 from kiteconnect.exceptions import TokenException
-from kite_auth import KiteSession, auth_router
+from kite_auth import KiteSession, auth_router, now_ist
 from typing import List, Optional, Literal
 import asyncio
 from pydantic import BaseModel
@@ -115,6 +115,9 @@ def calculate_bollinger_bands(prices, period=20, std_dev=2):
 # --- HISTORICAL DATA & INDICATOR STORAGE ---
 historical_data = {}
 indicators = {}
+# Latest traded price per instrument token, from live ticks: {"price", "volume", "open", "high", "low"}.
+live_prices = {}
+SIGNAL_REFRESH_SECONDS = float(os.getenv("SIGNAL_REFRESH_SECONDS", "60"))
 
 # One local user, one backend worker. Tokens are stored outside source-controlled files.
 kite = None
@@ -261,16 +264,108 @@ def fetch_historical_data_for_stocks(stocks_list, signal_type):
         history = pd.DataFrame(data)
         if history.empty or len(history) < 44:
             raise RuntimeError(f"Insufficient historical data for {symbol}; at least 44 candles are required.")
-        history = history.sort_values("date").reset_index(drop=True)
-        history["rsi"] = calculate_rsi(history["close"])
-        history["ma_44"] = calculate_sma(history["close"])
-        history["bb_upper"], history["bb_middle"], history["bb_lower"] = calculate_bollinger_bands(history["close"])
-        history["change"] = history["close"].diff()
-        history["change_percent"] = history["close"].pct_change() * 100
+        history = add_indicators(history.sort_values("date").reset_index(drop=True))
         if not np.isfinite(history.iloc[-1][["rsi", "ma_44", "bb_upper", "bb_lower"]].astype(float)).all():
             raise RuntimeError(f"Invalid indicators for {symbol}")
         historical_data[token] = history
         indicators[token] = history.iloc[-1].copy()
+
+
+def add_indicators(history):
+    history["rsi"] = calculate_rsi(history["close"])
+    history["ma_44"] = calculate_sma(history["close"])
+    history["bb_upper"], history["bb_middle"], history["bb_lower"] = calculate_bollinger_bands(history["close"])
+    history["change"] = history["close"].diff()
+    history["change_percent"] = history["close"].pct_change() * 100
+    return history
+
+
+def record_tick(tick):
+    """Keep the latest price only for trades made today, so pre-open ticks don't fake a new day."""
+    traded = tick.get("last_trade_time") or tick.get("exchange_timestamp")
+    price = tick.get("last_price")
+    if not traded or not price:
+        return
+    traded = pd.Timestamp(traded)
+    today = now_ist()
+    if (traded.tz_convert(today.tzinfo) if traded.tzinfo else traded).date() != today.date():
+        return
+    ohlc = tick.get("ohlc") or {}
+    live_prices[tick["instrument_token"]] = {
+        "price": float(price),
+        "volume": int(tick.get("volume_traded") or 0),
+        "open": ohlc.get("open"),
+        "high": ohlc.get("high"),
+        "low": ohlc.get("low"),
+    }
+
+
+def with_live_candle(history, quote, today):
+    """Daily history with today's candle set to the live price (updated if present, appended if not)."""
+    history = history.copy()
+    last_date = history.iloc[-1]["date"]
+    price = quote["price"]
+    candle = {
+        "close": price,
+        "open": quote["open"] or price,
+        "high": max(quote["high"] or price, price),
+        "low": min(quote["low"] or price, price),
+        "volume": quote["volume"],
+    }
+    if pd.Timestamp(last_date).date() == today:
+        index = history.index[-1]
+        for column, value in candle.items():
+            if column in history.columns:
+                history.at[index, column] = value
+    else:
+        if isinstance(last_date, str):
+            date = today.isoformat()
+        else:
+            date = pd.Timestamp(today)
+            if pd.Timestamp(last_date).tzinfo:
+                date = date.tz_localize(pd.Timestamp(last_date).tzinfo)
+        history = pd.concat([history, pd.DataFrame([{"date": date, **candle}])], ignore_index=True)
+    return add_indicators(history)
+
+
+def refresh_live_signals():
+    """Recompute indicators with the latest live prices. Returns the symbols whose signal changed."""
+    today = now_ist().date()
+    changed = []
+    for stock in buy_stocks_list + sell_stocks_list:
+        token = stock["instrument_token"]
+        quote = live_prices.get(token)
+        if quote is None or token not in historical_data:
+            continue
+        before = evaluate_signal(indicators[token], historical_data[token])[0]
+        history = with_live_candle(historical_data[token], quote, today)
+        latest = history.iloc[-1]
+        if not np.isfinite(latest[["rsi", "ma_44", "bb_upper", "bb_lower"]].astype(float)).all():
+            continue
+        # Swap whole objects so readers never see a half-updated frame.
+        historical_data[token] = history
+        indicators[token] = latest.copy()
+        if evaluate_signal(indicators[token], history)[0] != before:
+            changed.append(stock["tradingsymbol"])
+    return changed
+
+
+async def refresh_live_signals_loop():
+    """While live data is ready, re-check every stock's signal with the latest price."""
+    while True:
+        await asyncio.sleep(SIGNAL_REFRESH_SECONDS)
+        try:
+            if DATA_MODE != "live" or not auth.ready or not live_prices:
+                continue
+            changed = await asyncio.to_thread(refresh_live_signals)
+            if changed:
+                print(f"Signals changed: {changed}")
+            if manager.active_connections:
+                await manager.broadcast(json.dumps({"type": "initial_data", "data": get_stock_signals().model_dump()}))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"Live signal refresh failed: {exc}")
 
 
 def generate_mock_historical_data(symbol):
@@ -462,6 +557,7 @@ async def stop_live_session():
     kite = None
     historical_data.clear()
     indicators.clear()
+    live_prices.clear()
     buy_stocks_list.clear()
     sell_stocks_list.clear()
 
@@ -493,7 +589,11 @@ async def lifespan(app: FastAPI):
         initialize_stock_data()
     tasks = [asyncio.create_task(broadcast_live_updates())]
     if DATA_MODE == "live":
-        tasks.extend([asyncio.create_task(auth.restore()), asyncio.create_task(auth.monitor())])
+        tasks.extend([
+            asyncio.create_task(auth.restore()),
+            asyncio.create_task(auth.monitor()),
+            asyncio.create_task(refresh_live_signals_loop()),
+        ])
     try:
         yield
     finally:
@@ -923,6 +1023,7 @@ def on_ticks(ws, ticks):
             stock = next((s for s in buy_stocks_list + sell_stocks_list if s["instrument_token"] == tick["instrument_token"]), None)
             if stock is None:
                 continue
+            record_tick(tick)
             signal, reason = evaluate_signal(indicators[stock["instrument_token"]], historical_data[stock["instrument_token"]])
             update = LiveStockUpdate(
                 symbol=stock["tradingsymbol"],
