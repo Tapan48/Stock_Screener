@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +20,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 import hashlib
+import tempfile
 
 # Load environment variables
 APP_DIR = Path(__file__).resolve().parent
@@ -34,8 +35,9 @@ api_secret_tapan = os.getenv("API_SECRET_TAPAN")
 access_token_tapan = os.getenv("ACCESS_TOKEN_TAPAN")
 
 # --- STOCK SELECTION ---
-# Well-known NSE stocks for BUY signals
-buy_stocks_symbols = [
+# Starting watchlist (NSE symbols checked for BUY signals). Edit it from the dashboard:
+# live-mode changes are saved to WATCHLIST_FILE; mock-mode changes stay in memory.
+DEFAULT_WATCHLIST = [
     "RELIANCE",
     "TCS",
     "HDFCBANK",
@@ -45,8 +47,40 @@ buy_stocks_symbols = [
     "ITC",
     "SBIN",
     "BHARTIARTL",
-    "AXISBANK"        ####  add important stocks here  nse and bse both
+    "AXISBANK",
 ]
+WATCHLIST_FILE = Path(os.getenv("WATCHLIST_FILE", str(APP_DIR / "watchlist.json")))
+
+
+def load_watchlist(path=WATCHLIST_FILE):
+    """Saved watchlist, or the default one if nothing usable is saved."""
+    try:
+        symbols = json.loads(Path(path).read_text())
+        if not isinstance(symbols, list) or not all(isinstance(s, str) and s.strip() for s in symbols):
+            raise ValueError("watchlist must be a list of symbols")
+        return list(dict.fromkeys(s.strip().upper() for s in symbols))
+    except FileNotFoundError:
+        return list(DEFAULT_WATCHLIST)
+    except (OSError, ValueError) as exc:
+        print(f"Ignoring unreadable watchlist file {path}: {exc}")
+        return list(DEFAULT_WATCHLIST)
+
+
+def save_watchlist(symbols, path=WATCHLIST_FILE):
+    """Write atomically so a crash never leaves a half-written watchlist."""
+    path = Path(path)
+    fd, temporary = tempfile.mkstemp(prefix=".watchlist-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(symbols, file, indent=2)
+            file.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+buy_stocks_symbols = load_watchlist() if DATA_MODE == "live" else list(DEFAULT_WATCHLIST)
 
 # Live instruments load after authentication, so login works without a CSV/token.
 df = pd.read_json(APP_DIR / "demo_instruments.json") if DATA_MODE == "mock" else pd.DataFrame(columns=["tradingsymbol", "instrument_token", "name"])
@@ -473,7 +507,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[auth.frontend_url],
     allow_credentials=True,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=list({
@@ -484,7 +518,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=list({
 
 @app.middleware("http")
 async def session_gate(request, call_next):
-    if request.url.path.startswith("/api/stocks") and DATA_MODE == "live":
+    if request.url.path.startswith(("/api/stocks", "/api/watchlist")) and DATA_MODE == "live":
         await auth.check_expiry()
         if not auth.connected:
             return JSONResponse({"detail": "Connect Kite to load live stocks."}, status_code=401, headers={"Cache-Control": "no-store"})
@@ -512,9 +546,11 @@ def initialize_stock_data():
     if DATA_MODE == "live":
         instrument_path = APP_DIR / "instrument_tokens.csv"
         df = pd.read_csv(instrument_path) if instrument_path.exists() else pd.DataFrame(kite.instruments("NSE"))
-        buy_stocks = df[df["tradingsymbol"].isin(buy_stocks_symbols)]
-        if buy_stocks.empty:
-            raise RuntimeError("No watchlist instruments found")
+    # An empty watchlist is allowed; holdings are still monitored.
+    buy_stocks = df[df["tradingsymbol"].isin(buy_stocks_symbols)].drop_duplicates("tradingsymbol")
+    missing = sorted(set(buy_stocks_symbols) - set(buy_stocks["tradingsymbol"]))
+    if missing:
+        print(f"Watchlist symbols not found on NSE (skipped): {missing}")
     buy_stocks_list = buy_stocks[["tradingsymbol", "instrument_token", "name"]].to_dict("records")
 
     # Load sell stocks from holdings first
@@ -714,6 +750,110 @@ async def get_holdings_stocks():
 @app.get("/api/stocks/popular")
 async def get_popular_stocks():
     return {"stocks": buy_stocks_list, "data_mode": DATA_MODE}
+
+# --- WATCHLIST EDITING ---
+watchlist_lock = asyncio.Lock()
+
+
+class WatchlistAdd(BaseModel):
+    symbol: str
+
+
+def holding_symbols():
+    return {stock["tradingsymbol"] for stock in sell_stocks_list}
+
+
+def watched_symbols():
+    return {stock["tradingsymbol"] for stock in buy_stocks_list}
+
+
+def find_instrument(symbol):
+    match = df[df["tradingsymbol"] == symbol]
+    if match.empty:
+        return None
+    row = match.iloc[0]
+    return {"tradingsymbol": symbol, "instrument_token": int(row["instrument_token"]), "name": str(row["name"])}
+
+
+def ticker_update(method, token):
+    """Subscribe/unsubscribe one token on the running ticker; a reconnect resubscribes everything anyway."""
+    ticker = kws
+    if not ticker or not ticker.is_connected():
+        return
+    from twisted.internet import reactor
+
+    def apply():
+        if method == "subscribe":
+            ticker.subscribe([token])
+            ticker.set_mode(ticker.MODE_FULL, [token])
+        else:
+            ticker.unsubscribe([token])
+    reactor.callFromThread(apply)
+
+
+async def watchlist_changed():
+    if DATA_MODE == "live":
+        save_watchlist(buy_stocks_symbols)
+    await manager.broadcast(json.dumps({"type": "initial_data", "data": get_stock_signals().model_dump()}))
+
+
+@app.get("/api/watchlist/search")
+async def search_instruments(q: str = Query(..., min_length=1, max_length=40)):
+    """Stocks that could be added: matches on symbol or name, excluding ones already shown."""
+    query = q.strip().upper()
+    shown = holding_symbols() | watched_symbols()
+    symbols = df["tradingsymbol"].astype(str)
+    names = df["name"].astype(str).str.upper()
+    matches = df[(symbols.str.startswith(query) | names.str.contains(query, regex=False)) & ~symbols.isin(shown)]
+    # Exact and prefix symbol matches first.
+    matches = matches.assign(_rank=(symbols[matches.index] != query).astype(int) + (~symbols[matches.index].str.startswith(query)).astype(int))
+    matches = matches.sort_values(["_rank", "tradingsymbol"]).drop_duplicates("tradingsymbol").head(10)
+    return {"results": matches[["tradingsymbol", "name"]].to_dict("records")}
+
+
+@app.post("/api/watchlist", status_code=201)
+async def add_to_watchlist(body: WatchlistAdd):
+    symbol = body.symbol.strip().upper()
+    async with watchlist_lock:
+        if symbol in holding_symbols():
+            raise HTTPException(status_code=409, detail=f"{symbol} is already in your holdings.")
+        if symbol in watched_symbols():
+            raise HTTPException(status_code=409, detail=f"{symbol} is already on your watchlist.")
+        stock = find_instrument(symbol)
+        if stock is None:
+            raise HTTPException(status_code=404, detail=f"{symbol} was not found on NSE.")
+        try:
+            await asyncio.to_thread(fetch_historical_data_for_stocks, [stock], "BUY")
+        except TokenException:
+            raise HTTPException(status_code=401, detail="Kite session expired. Reconnect Kite and try again.")
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=f"Could not load price history for {symbol}: {exc}")
+        buy_stocks_list.append(stock)
+        if symbol not in buy_stocks_symbols:
+            buy_stocks_symbols.append(symbol)
+        ticker_update("subscribe", stock["instrument_token"])
+        await watchlist_changed()
+    return {"symbol": symbol, "name": stock["name"]}
+
+
+@app.delete("/api/watchlist/{symbol}", status_code=204)
+async def remove_from_watchlist(symbol: str):
+    symbol = symbol.strip().upper()
+    async with watchlist_lock:
+        stock = next((s for s in buy_stocks_list if s["tradingsymbol"] == symbol), None)
+        if stock is None:
+            raise HTTPException(status_code=404, detail=f"{symbol} is not on your watchlist.")
+        buy_stocks_list.remove(stock)
+        if symbol in buy_stocks_symbols:
+            buy_stocks_symbols.remove(symbol)
+        token = stock["instrument_token"]
+        if symbol not in holding_symbols():
+            historical_data.pop(token, None)
+            indicators.pop(token, None)
+            ticker_update("unsubscribe", token)
+        await watchlist_changed()
+    return Response(status_code=204)
+
 
 @app.get("/api/stocks/{symbol}")
 async def get_stock_details(symbol: str):

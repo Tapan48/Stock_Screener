@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("offline dashboard, holdings and watchlist filters, history periods and socket cleanup", async ({ page, request }) => {
+test("offline dashboard, holdings and watchlist filters, watchlist editing, history periods and socket cleanup", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
@@ -8,7 +8,8 @@ test("offline dashboard, holdings and watchlist filters, history periods and soc
   await expect(page.locator("tbody tr")).toHaveCount(10);
   // Holdings and watchlist render as separate sections, each ordered by its most actionable signal.
   const holdings = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: "My holdings (3)" }) });
-  const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: "Watchlist (7)" }) });
+  await expect(page.getByRole("heading", { name: "Watchlist (7)" })).toBeVisible();
+  const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: /^Watchlist \(\d+\)$/ }) });
   await expect(holdings.locator("tbody tr")).toHaveCount(3);
   await expect(watchlist.locator("tbody tr")).toHaveCount(7);
   const rows = (section: typeof holdings) => section.locator("tbody tr");
@@ -46,6 +47,22 @@ test("offline dashboard, holdings and watchlist filters, history periods and soc
   expect(new Set(await rows(watchlist).locator("td:nth-child(2)").allTextContents())).toEqual(new Set(["Wait"]));
   await filter(watchlist, "All (7)").click();
   await expect(rows(watchlist)).toHaveCount(7);
+  // Watchlist editing: search suggests stocks, add puts them in the section, remove takes them out.
+  const addInput = watchlist.getByLabel("Add stock");
+  await addInput.fill("wip");
+  await expect(watchlist.locator("#watchlist-matches option[value=WIPRO]")).toHaveCount(1);
+  await addInput.fill("WIPRO");
+  await watchlist.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Watchlist (8)" })).toBeVisible();
+  await expect(rows(watchlist).filter({ hasText: "WIPRO" })).toHaveCount(1);
+  await expect(addInput).toHaveValue("");
+  await addInput.fill("SBIN");
+  await watchlist.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(watchlist.getByText("SBIN is already in your holdings.")).toBeVisible();
+  await addInput.fill("");
+  await watchlist.getByRole("button", { name: "Remove WIPRO from watchlist" }).click();
+  await expect(page.getByRole("heading", { name: "Watchlist (7)" })).toBeVisible();
+  await expect(rows(watchlist).filter({ hasText: "WIPRO" })).toHaveCount(0);
   await expect.poll(async () => (await (await request.get("http://127.0.0.1:18000/health")).json()).websocket_active).toBe(true);
   await page.getByRole("link", { name: "INFY", exact: true }).click();
   await expect(page.getByText("INFY Historical Data", { exact: true })).toBeVisible();

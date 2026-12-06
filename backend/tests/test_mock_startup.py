@@ -108,6 +108,60 @@ class MockStartupTests(unittest.TestCase):
             self.assertTrue(self.client.get("/health").json()["websocket_active"])
         self.assertEqual(self.main.manager.active_connections, [])
 
+    def test_watchlist_search_add_and_remove(self):
+        def watchlist():
+            data = self.client.get("/api/stocks/signals").json()
+            return {s["symbol"] for g in ("buy_signals", "sell_signals", "hold_signals") for s in data[g] if s["source"] == "watchlist"}
+
+        with patch.object(self.main, "save_watchlist") as save:
+            results = self.client.get("/api/watchlist/search", params={"q": "wip"}).json()["results"]
+            self.assertEqual(results[0], {"tradingsymbol": "WIPRO", "name": "WIPRO"})
+            # Stocks already shown (watchlist or holdings) are not offered again.
+            self.assertEqual(self.client.get("/api/watchlist/search", params={"q": "INFY"}).json()["results"], [])
+            self.assertEqual(self.client.get("/api/watchlist/search", params={"q": "SBIN"}).json()["results"], [])
+
+            self.assertEqual(self.client.post("/api/watchlist", json={"symbol": " wipro "}).status_code, 201)
+            self.assertIn("WIPRO", watchlist())
+            self.assertIn("WIPRO", self.main.buy_stocks_symbols)
+            self.client.get("/api/stocks/WIPRO/history?days=30").raise_for_status()
+            self.assertEqual(self.client.get("/health").json()["watchlist"], 8)
+
+            self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "WIPRO"}).status_code, 409)
+            self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "SBIN"}).status_code, 409)
+            missing = self.client.post("/api/watchlist", json={"symbol": "NOPE"})
+            self.assertEqual(missing.status_code, 404)
+            self.assertIn("not found", missing.json()["detail"])
+
+            self.assertEqual(self.client.delete("/api/watchlist/WIPRO").status_code, 204)
+            self.assertNotIn("WIPRO", watchlist())
+            self.assertNotIn("WIPRO", self.main.buy_stocks_symbols)
+            self.assertEqual(self.client.get("/api/stocks/WIPRO/history?days=30").status_code, 404)
+            self.assertEqual(self.client.delete("/api/watchlist/WIPRO").status_code, 404)
+            # Mock-mode edits are a demo: they must never overwrite the saved live watchlist.
+            save.assert_not_called()
+        self.assertEqual(len(self.main.buy_stocks_list), 7)
+
+    def test_live_watchlist_changes_are_saved(self):
+        with patch.object(self.main, "DATA_MODE", "live"), \
+             patch.object(self.main, "save_watchlist") as save, \
+             patch.object(self.main.manager, "broadcast", new_callable=AsyncMock) as broadcast:
+            asyncio.run(self.main.watchlist_changed())
+        save.assert_called_once_with(self.main.buy_stocks_symbols)
+        broadcast.assert_awaited_once()
+
+    def test_watchlist_file_round_trip_and_fallback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "watchlist.json"
+            self.assertEqual(self.main.load_watchlist(path), self.main.DEFAULT_WATCHLIST)
+            self.main.save_watchlist(["WIPRO", "LT"], path)
+            self.assertEqual(self.main.load_watchlist(path), ["WIPRO", "LT"])
+            self.main.save_watchlist([], path)
+            self.assertEqual(self.main.load_watchlist(path), [])
+            path.write_text("{not json")
+            self.assertEqual(self.main.load_watchlist(path), self.main.DEFAULT_WATCHLIST)
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ["watchlist.json"])
+
     def test_repeatable_initialization(self):
         before = self.client.get("/api/stocks/INFY/history?days=90").json()
         self.main.initialize_stock_data()
