@@ -5,7 +5,9 @@ import { KiteConnection } from "@/components/kite-connection";
 
 export const metadata: Metadata = {
   title: "Stock Screener",
-  description: "Real-time stock screener with technical indicators",
+  description: "Personal stock screener with technical indicators",
+  // Private single-user dashboard: keep it out of search results.
+  robots: { index: false, follow: false },
 };
 
 // The app is always dark; the phone's browser bar matches the page.

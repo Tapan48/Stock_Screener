@@ -48,14 +48,19 @@ export default function LoginPage() {
           </div>
           <h1 className="text-xl font-semibold leading-none">Log in to your dashboard</h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Checks your Zerodha holdings for SELL signals and your watchlist for BUY signals using RSI,
-            the 44-day moving average and Bollinger Bands, with live updates, plain-English reasons and
-            Telegram alerts.
+            A personal stock screener: flags SELL signals on holdings and BUY signals on a watchlist using
+            RSI, the 44-day moving average and Bollinger Bands, with live updates, plain-English reasons
+            and Telegram alerts.
+          </p>
+          {/* Says plainly what this is, so nobody mistakes it for a broker's login page. */}
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Private dashboard for one user. This is not a broker login: never enter a broker or bank
+            password here.
           </p>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="space-y-3">
-            <label htmlFor="password" className="block text-sm font-medium">Password</label>
+            <label htmlFor="password" className="block text-sm font-medium">Dashboard password</label>
             <input
               id="password"
               type="password"

@@ -15,15 +15,15 @@ test("password login guards the dashboard, API and live updates", async ({ page,
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Log in to your dashboard" })).toBeVisible();
-  await expect(page.getByText("Checks your Zerodha holdings for SELL signals")).toBeVisible();
+  await expect(page.getByText("A personal stock screener: flags SELL signals")).toBeVisible();
   await page.goto("/stock/SBIN");
   await expect(page).toHaveURL(/\/login$/);
 
-  await page.getByLabel("Password").fill("wrong-pass");
+  await page.getByLabel("Dashboard password").fill("wrong-pass");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Wrong password." })).toBeVisible();
 
-  await page.getByLabel("Password").fill("test-pass");
+  await page.getByLabel("Dashboard password").fill("test-pass");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page).toHaveURL(/\/$/);
   const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: /^Watchlist/ }) });
