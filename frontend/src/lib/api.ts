@@ -67,22 +67,57 @@ export interface HistoricalDataResponse {
   history: HistoricalDataPoint[];
 }
 
+// The app's own password login (APP_PASSWORD) is missing or expired: not the Kite connection.
+export class LoginRequired extends Error {}
+
 async function failure(response: Response): Promise<Error> {
   const body = await response.json().catch(() => null);
-  return new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
+  const message = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
+  if (response.status === 401 && body?.login_required) {
+    // Any page whose session runs out goes to the login page.
+    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.assign("/login");
+    return new LoginRequired(message);
+  }
+  return new Error(message);
 }
+// credentials: "include" sends the login cookie to the API on port 8000.
 async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${apiBaseUrl()}${path}`, { signal });
+  const response = await fetch(`${apiBaseUrl()}${path}`, { signal, credentials: "include" });
   if (!response.ok) throw await failure(response);
   return response.json();
 }
 async function send(path: string, method: "POST" | "DELETE", body?: unknown): Promise<void> {
   const response = await fetch(`${apiBaseUrl()}${path}`, {
     method,
+    credentials: "include",
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) throw await failure(response);
+}
+
+export interface AppSession {
+  // False when no APP_PASSWORD is set: the dashboard is open.
+  required: boolean;
+  authenticated: boolean;
+}
+export function fetchSession(signal?: AbortSignal): Promise<AppSession> {
+  return request("/api/app-auth/session", signal);
+}
+export async function login(password: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl()}/api/app-auth/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Login failed (${response.status})`);
+  }
+}
+export function logout(): Promise<void> {
+  return send("/api/app-auth/logout", "POST");
 }
 
 export interface InstrumentMatch {

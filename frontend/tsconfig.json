@@ -31,10 +31,11 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-auth-e2e/types/**/*.ts",
     ".next-e2e/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-auth-e2e/types/**/*.ts"
+    ".next-login-e2e/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

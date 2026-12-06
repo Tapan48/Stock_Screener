@@ -17,6 +17,7 @@ const eslintConfig = [
       ".next/**",
       ".next-e2e/**",
       ".next-auth-e2e/**",
+      ".next-login-e2e/**",
       "test-results/**",
       "playwright-report/**",
       "out/**",

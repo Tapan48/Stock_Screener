@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { fetchKiteStatus, KiteStatus } from "@/lib/api";
+import { usePathname, useRouter } from "next/navigation";
+import { LogOut } from "lucide-react";
+import { AppSession, fetchKiteStatus, fetchSession, KiteStatus, logout } from "@/lib/api";
 
 const ConnectionContext = createContext<(status: KiteStatus) => void>(() => {});
 export const useKiteStatusUpdate = () => useContext(ConnectionContext);
@@ -25,8 +27,12 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState("");
   // Kite redirects back to the Mac's localhost, so logging in only works on the Mac itself.
   const [loginHost, setLoginHost] = useState(true);
+  const [session, setSession] = useState<AppSession | null>(null);
+  const router = useRouter();
+  const onLoginPage = usePathname() === "/login";
 
   useEffect(() => {
+    if (onLoginPage) return;
     const url = new URL(window.location.href);
     const outcome = url.searchParams.get("kite_auth");
     if (outcome) {
@@ -50,12 +56,29 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
         if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
       }
     };
-    poll();
+    // With a password set (APP_PASSWORD), check the app login before anything else.
+    fetchSession(controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        setSession(next);
+        if (next.required && !next.authenticated) router.replace("/login");
+        else poll();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) poll();
+      });
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, []);
+  }, [onLoginPage, router]);
+
+  if (onLoginPage) return <>{children}</>;
+
+  const signOut = async () => {
+    await logout().catch(() => {});
+    router.replace("/login");
+  };
 
   let description = "Checking Kite connection…";
   if (error) description = "Backend unavailable. Start the backend; this page will retry automatically.";
@@ -86,11 +109,23 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
               {status.connected ? "To reconnect Kite" : "To connect Kite"}, use the dashboard on your Mac, then refresh this page.
             </p>
           )}
-          {!error && status?.can_connect && loginHost && (
-            <a href={status.login_url} className="rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-500">
-              {status.connected || status.status === "expired" ? "Reconnect Kite" : "Connect Kite"}
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!error && status?.can_connect && loginHost && (
+              <a href={status.login_url} className="rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-500">
+                {status.connected || status.status === "expired" ? "Reconnect Kite" : "Connect Kite"}
+              </a>
+            )}
+            {session?.required && (
+              <button
+                type="button"
+                onClick={signOut}
+                className="inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <LogOut className="h-4 w-4" aria-hidden />
+                Log out
+              </button>
+            )}
+          </div>
         </div>
       </section>
       {status?.data_ready && children}
