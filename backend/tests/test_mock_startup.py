@@ -231,6 +231,10 @@ class MockStartupTests(unittest.TestCase):
             self.assertEqual(denied.headers["access-control-allow-origin"], origin)
             self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "WIPRO"}).status_code, 401)
             self.assertEqual(self.client.get("/api/auth/kite/status").status_code, 401)
+            # In live mode without Kite, a stranger still only learns that a login is needed.
+            with patch.object(main, "DATA_MODE", "live"), patch.object(type(main.auth), "connected", False):
+                for path in ("/api/stocks/signals", "/api/watchlist"):
+                    self.assertEqual(self.client.get(path).json()["detail"], "Log in to continue.")
             with self.assertRaises(WebSocketDisconnect):
                 with self.client.websocket_connect("/ws/live", headers={"origin": origin}) as ws:
                     ws.receive_json()

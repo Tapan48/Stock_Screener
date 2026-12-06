@@ -696,7 +696,9 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=list({
 
 @app.middleware("http")
 async def session_gate(request, call_next):
-    if request.url.path.startswith(("/api/stocks", "/api/watchlist")) and DATA_MODE == "live":
+    # Logged-out requests skip this so the login gate answers first and the Kite state stays private.
+    if (request.url.path.startswith(("/api/stocks", "/api/watchlist")) and DATA_MODE == "live"
+            and app_auth.authenticated(request)):
         await auth.check_expiry()
         if not auth.connected:
             return JSONResponse({"detail": "Connect Kite to load live stocks."}, status_code=401, headers={"Cache-Control": "no-store"})
