@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
+import pandas as pd
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(APP_DIR))
@@ -131,6 +132,77 @@ class MockStartupTests(unittest.TestCase):
         self.assertTrue(reasons["SBIN"].startswith("Stalling at upper Bollinger band"))
         holdings = self.client.get("/api/stocks/holdings").json()["holdings"]
         self.assertTrue(all(stock["reason"] for stock in holdings))
+
+    def test_live_prices_refresh_indicators_and_signals(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        main = self.main
+        self.addCleanup(main.initialize_stock_data)
+        self.addCleanup(main.live_prices.clear)
+        sbin = next(s for s in main.sell_stocks_list if s["tradingsymbol"] == "SBIN")
+        token = sbin["instrument_token"]
+        history = main.historical_data[token]
+        last_day = pd.Timestamp(history.iloc[-1]["date"]).date()
+        now = datetime.combine(last_day, datetime.min.time(), ZoneInfo("Asia/Kolkata")).replace(hour=14)
+
+        with patch.object(main, "now_ist", return_value=now):
+            # A trade from an earlier day (e.g. a pre-open tick) is ignored.
+            main.record_tick({"instrument_token": token, "last_price": 1.0, "last_trade_time": now - timedelta(days=1)})
+            self.assertNotIn(token, main.live_prices)
+            # Today's trade is kept, with the day's range from the tick.
+            crash = round(float(history.iloc[-2]["close"]) * 0.8, 2)
+            main.record_tick({"instrument_token": token, "last_price": crash, "volume_traded": 123,
+                              "last_trade_time": now.replace(tzinfo=None), "ohlc": {"open": 700, "high": 710, "low": crash}})
+            self.assertEqual(main.live_prices[token]["price"], crash)
+
+            before = main.evaluate_signal(main.indicators[token], history)
+            changed = main.refresh_live_signals()
+
+        # Today's candle already existed, so it is updated in place, not duplicated.
+        refreshed = main.historical_data[token]
+        self.assertEqual(len(refreshed), len(history))
+        self.assertEqual(float(main.indicators[token]["close"]), crash)
+        self.assertNotEqual(float(main.indicators[token]["rsi"]), float(history.iloc[-1]["rsi"]))
+        self.assertEqual(int(refreshed.iloc[-1]["volume"]), 123)
+        after = main.evaluate_signal(main.indicators[token], refreshed)
+        self.assertNotEqual(before[0], after[0])
+        self.assertEqual(changed, ["SBIN"])
+        # The API serves the refreshed price, signal and history.
+        signals = self.client.get("/api/stocks/signals").json()
+        row = next(s for g in ("buy_signals", "sell_signals", "hold_signals") for s in signals[g] if s["symbol"] == "SBIN")
+        self.assertEqual((row["close"], row["signal"]), (crash, after[0]))
+        self.assertEqual(self.client.get("/api/stocks/SBIN/history?days=1").json()["history"][0]["close"], crash)
+
+    def test_refresh_loop_pushes_signals_only_with_live_prices(self):
+        main = self.main
+
+        async def one_cycle(prices):
+            with patch.object(main, "DATA_MODE", "live"), patch.object(main.auth, "ready", True), \
+                 patch.dict(main.live_prices, prices, clear=True), \
+                 patch.object(main, "refresh_live_signals", return_value=[]) as refresh, \
+                 patch.object(main.manager, "active_connections", [object()]), \
+                 patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast, \
+                 patch.object(main.asyncio, "sleep", side_effect=[None, asyncio.CancelledError]):
+                with self.assertRaises(asyncio.CancelledError):
+                    await main.refresh_live_signals_loop()
+                return refresh.call_count, broadcast.await_count
+
+        self.assertEqual(asyncio.run(one_cycle({})), (0, 0))
+        self.assertEqual(asyncio.run(one_cycle({1: {"price": 1.0}})), (1, 1))
+
+    def test_live_candle_is_appended_on_a_new_day(self):
+        main = self.main
+        history = next(iter(main.historical_data.values()))
+        next_day = pd.Timestamp(history.iloc[-1]["date"]).date() + pd.Timedelta(days=1)
+        quote = {"price": 123.45, "volume": 10, "open": None, "high": None, "low": None}
+        updated = main.with_live_candle(history, quote, next_day)
+        self.assertEqual(len(updated), len(history) + 1)
+        self.assertEqual(updated.iloc[-1]["date"], next_day.isoformat())
+        self.assertEqual(float(updated.iloc[-1]["close"]), 123.45)
+        self.assertEqual(float(updated.iloc[-2]["close"]), float(history.iloc[-1]["close"]))
+        self.assertTrue(pd.notna(updated.iloc[-1]["rsi"]))
+        # The stored history is untouched until the refresh swaps it in.
+        self.assertEqual(len(next(iter(main.historical_data.values()))), len(history))
 
     def test_watchlist_search_add_and_remove(self):
         def watchlist():
