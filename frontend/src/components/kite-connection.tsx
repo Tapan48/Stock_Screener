@@ -16,10 +16,15 @@ const outcomes: Record<string, string> = {
   busy: "Too many login attempts. Please wait a few minutes and try again.",
 };
 
+const LOCAL_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const sameMachine = (a: string, b: string) => a === b || (LOCAL_NAMES.has(a) && LOCAL_NAMES.has(b));
+
 export function KiteConnection({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<KiteStatus | null>(null);
   const [error, setError] = useState(false);
   const [notice, setNotice] = useState("");
+  // Kite redirects back to the Mac's localhost, so logging in only works on the Mac itself.
+  const [loginHost, setLoginHost] = useState(true);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -37,6 +42,7 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
         if (!controller.signal.aborted) {
           setStatus(next);
           setError(false);
+          setLoginHost(sameMachine(new URL(next.login_url).hostname, window.location.hostname));
         }
       } catch {
         if (!controller.signal.aborted) setError(true);
@@ -75,7 +81,12 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
             )}
             {notice && <p role="alert" className="mt-2 text-sm text-amber-800">{notice}</p>}
           </div>
-          {!error && status?.can_connect && (
+          {!error && status?.can_connect && !loginHost && (
+            <p className="text-sm text-gray-600">
+              {status.connected ? "To reconnect Kite" : "To connect Kite"}, use the dashboard on your Mac, then refresh this page.
+            </p>
+          )}
+          {!error && status?.can_connect && loginHost && (
             <a href={status.login_url} className="rounded-md bg-blue-700 px-4 py-2 text-white hover:bg-blue-800">
               {status.connected || status.status === "expired" ? "Reconnect Kite" : "Connect Kite"}
             </a>

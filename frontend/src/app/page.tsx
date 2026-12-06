@@ -97,7 +97,7 @@ export default function Home() {
   return (
     <main className="container mx-auto p-4 space-y-4">
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
           <CardTitle className="text-2xl font-bold">Stock Signals</CardTitle>
           <div className="text-sm text-gray-500">
             Last update: {lastUpdate || "N/A"}
@@ -236,7 +236,20 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
     .sort((a, b) => section.order.indexOf(a.label) - section.order.indexOf(b.label) || a.stock.symbol.localeCompare(b.stock.symbol));
   const visible = filter === "all" ? rows : rows.filter((row) => row.label === filter);
   const count = (label: Label) => rows.filter((row) => row.label === label).length;
-  const itemClass = "px-4 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800";
+  const itemClass = "px-3 py-2 sm:px-4 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800";
+  const removeButton = (symbol: string) => (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={`Remove ${symbol} from watchlist`}
+      title={`Remove ${symbol} from watchlist`}
+      disabled={removing === symbol}
+      onClick={() => remove(symbol)}
+    >
+      <X className="w-4 h-4" />
+    </Button>
+  );
+  const emptyText = rows.length === 0 ? section.empty : "No stocks match this filter.";
 
   return (
     <Card>
@@ -247,6 +260,7 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
           value={filter}
           onValueChange={(value) => value && setFilter(value)}
           aria-label={`Filter ${section.title}`}
+          className="flex-wrap"
         >
           <ToggleGroupItem value="all" className={itemClass}>All ({rows.length})</ToggleGroupItem>
           {section.order.map((label) => (
@@ -262,7 +276,20 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
         )}
         {section.editable && <WatchlistAdd onAdded={onChange} />}
         {removeError && <p className="mb-2 text-sm text-red-600" aria-live="polite">{removeError}</p>}
-        <div className="rounded-md border overflow-x-auto">
+        {/* Phones: one card per stock. Larger screens: the full table. */}
+        <ul aria-label={`${section.title} list`} className="space-y-2 md:hidden">
+          {visible.length === 0 && <li className="rounded-md border p-3 text-center text-sm">{emptyText}</li>}
+          {visible.map(({ stock, label }) => (
+            <StockCard
+              key={stock.symbol}
+              stock={stock}
+              label={label}
+              position={section.showPosition ? getPosition(stock) : undefined}
+              action={section.editable ? removeButton(stock.symbol) : null}
+            />
+          ))}
+        </ul>
+        <div className="hidden rounded-md border overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow>
@@ -288,7 +315,7 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
               {visible.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={columns} className="text-center">
-                    {rows.length === 0 ? section.empty : "No stocks match this filter."}
+                    {emptyText}
                   </TableCell>
                 </TableRow>
               )}
@@ -318,18 +345,7 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
                   <TableCell>₹{(stock.indicators?.bb_upper || 0).toLocaleString("en-IN")}</TableCell>
                   <TableCell>₹{(stock.indicators?.bb_lower || 0).toLocaleString("en-IN")}</TableCell>
                   {section.editable && (
-                    <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove ${stock.symbol} from watchlist`}
-                        title={`Remove ${stock.symbol} from watchlist`}
-                        disabled={removing === stock.symbol}
-                        onClick={() => remove(stock.symbol)}
-                      >
-                        <X className="w-4 h-4" />
-                      </Button>
-                    </TableCell>
+                    <TableCell>{removeButton(stock.symbol)}</TableCell>
                   )}
                 </TableRow>
               ))}
@@ -413,7 +429,7 @@ function WatchlistAdd({ onAdded }: { onAdded: () => Promise<void> }) {
         onChange={(event) => setQuery(event.target.value)}
         placeholder="NSE symbol or company, e.g. WIPRO"
         autoComplete="off"
-        className="w-72 rounded-md border px-3 py-2 text-sm"
+        className="w-full rounded-md border px-3 py-2 text-sm sm:w-72"
       />
       <datalist id="watchlist-matches">
         {matches.map((match) => (
@@ -423,5 +439,43 @@ function WatchlistAdd({ onAdded }: { onAdded: () => Promise<void> }) {
       <Button type="submit" disabled={busy || !query.trim()}>{busy ? "Adding…" : "Add"}</Button>
       {error && <p className="w-full text-sm text-red-600" aria-live="polite">{error}</p>}
     </form>
+  );
+}
+
+function RsiTrend({ direction }: { direction?: string }) {
+  if (direction === "ASCENDING") return <TrendingUp className="w-4 h-4 text-green-500" aria-label="rising" />;
+  if (direction === "DESCENDING") return <TrendingDown className="w-4 h-4 text-red-500" aria-label="falling" />;
+  return <Minus className="w-4 h-4 text-gray-500" aria-label="flat" />;
+}
+
+function StockCard({ stock, label, position, action }: {
+  stock: StockData;
+  label: Label;
+  position?: Position | null;
+  action: React.ReactNode;
+}) {
+  return (
+    <li className="rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Link href={`/stock/${stock.symbol}`} className="font-semibold text-blue-700 underline">{stock.symbol}</Link>
+        <Badge variant={badgeVariant(label)}>{label}</Badge>
+        <span className="ml-auto font-medium">{inr(stock.close || 0)}</span>
+        {action}
+      </div>
+      {stock.reason && <p className="mt-1 text-xs text-gray-500">{stock.reason}</p>}
+      {position && (
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+          <span className="text-gray-600">Qty {position.qty.toLocaleString("en-IN")} · Avg {inr(position.avg)}</span>
+          <span className={`font-medium ${pnlClass(position.pnl)}`}>
+            {signedInr(position.pnl)} ({position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%)
+          </span>
+        </div>
+      )}
+      <div className="mt-1 flex items-center gap-1 text-xs text-gray-600">
+        <span>RSI {(stock.indicators?.rsi || 0).toFixed(1)}</span>
+        <RsiTrend direction={stock.indicators?.rsi_direction} />
+        <span>· MA44 {inr(stock.indicators?.ma_44 || 0)}</span>
+      </div>
+    </li>
   );
 }

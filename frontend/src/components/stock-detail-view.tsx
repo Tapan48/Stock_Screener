@@ -70,7 +70,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-4">
           <CardTitle className="text-2xl font-bold">
             {symbol} Historical Data
           </CardTitle>

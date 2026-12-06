@@ -1,4 +1,4 @@
-import { DataMode, KiteStatus, Signal, StockSignals, WS_BASE_URL } from "./api";
+import { DataMode, KiteStatus, Signal, StockSignals, wsBaseUrl } from "./api";
 
 export interface StockUpdate {
   symbol: string;
@@ -28,7 +28,7 @@ export class WebSocketManager {
 
   public connect() {
     if (this.stopped || this.socket) return;
-    const socket = new WebSocket(`${WS_BASE_URL}/ws/live`);
+    const socket = new WebSocket(`${wsBaseUrl()}/ws/live`);
     this.socket = socket;
     this.connectionTimer = setTimeout(() => socket.close(), 5000);
     socket.onopen = () => {
