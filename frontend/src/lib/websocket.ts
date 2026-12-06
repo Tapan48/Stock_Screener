@@ -6,6 +6,7 @@ export interface StockUpdate {
   volume: number;
   timestamp: string;
   signal: Signal;
+  reason?: string | null;
 }
 export type StockMessage =
   | { type: "auth_status"; data: KiteStatus }
