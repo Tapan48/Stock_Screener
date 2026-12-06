@@ -58,8 +58,8 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
   });
 
   return (
-    <main className="container mx-auto p-4">
-      <div className="mb-6">
+    <main className="container mx-auto px-3 py-3 sm:p-4">
+      <div className="mb-3 sm:mb-6">
         <Link
           href="/"
           className="inline-flex items-center text-sm text-blue-600 hover:text-blue-800"
@@ -71,7 +71,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-4">
-          <CardTitle className="text-2xl font-bold">
+          <CardTitle className="text-xl font-bold sm:text-2xl">
             {symbol} Historical Data
           </CardTitle>
           <ToggleGroup
@@ -119,18 +119,18 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Date</TableHead>
-                      <TableHead>Open</TableHead>
-                      <TableHead>High</TableHead>
-                      <TableHead>Low</TableHead>
+                      <TableHead className="hidden md:table-cell">Open</TableHead>
+                      <TableHead className="hidden md:table-cell">High</TableHead>
+                      <TableHead className="hidden md:table-cell">Low</TableHead>
                       <TableHead>Close</TableHead>
                       <TableHead>Change</TableHead>
-                      <TableHead>Volume</TableHead>
+                      <TableHead className="hidden md:table-cell">Volume</TableHead>
                       {historicalData.history[0].indicators && (
                         <>
                           <TableHead>RSI</TableHead>
-                          <TableHead>MA44</TableHead>
-                          <TableHead>BB Upper</TableHead>
-                          <TableHead>BB Lower</TableHead>
+                          <TableHead className="hidden md:table-cell">MA44</TableHead>
+                          <TableHead className="hidden md:table-cell">BB Upper</TableHead>
+                          <TableHead className="hidden md:table-cell">BB Lower</TableHead>
                         </>
                       )}
                     </TableRow>
@@ -142,9 +142,9 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                       return (
                         <TableRow key={data.date}>
                           <TableCell>{formatDate(data.date)}</TableCell>
-                          <TableCell>₹{formatPrice(data.open)}</TableCell>
-                          <TableCell>₹{formatPrice(data.high)}</TableCell>
-                          <TableCell>₹{formatPrice(data.low)}</TableCell>
+                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.open)}</TableCell>
+                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.high)}</TableCell>
+                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.low)}</TableCell>
                           <TableCell>₹{formatPrice(data.close)}</TableCell>
                           <TableCell>
                             <div
@@ -156,7 +156,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                               {change === null ? "—" : `${change.toFixed(2)}%`}
                             </div>
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="hidden md:table-cell">
                             {data.volume.toLocaleString("en-IN")}
                           </TableCell>
                           {data.indicators && (
@@ -164,13 +164,13 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                               <TableCell>
                                 {data.indicators.rsi?.toFixed(1) ?? "—"}
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="hidden md:table-cell">
                                 ₹{formatPrice(data.indicators.ma_44)}
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="hidden md:table-cell">
                                 ₹{formatPrice(data.indicators.bb_upper)}
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="hidden md:table-cell">
                                 ₹{formatPrice(data.indicators.bb_lower)}
                               </TableCell>
                             </>

@@ -70,7 +70,7 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
 
   return (
     <ConnectionContext.Provider value={setStatus}>
-      <section aria-label="Kite connection" className="container mx-auto px-4 pt-4">
+      <section aria-label="Kite connection" className="container mx-auto px-3 pt-3 sm:px-4 sm:pt-4">
         <div className="rounded-md border bg-white p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p role="status" className="font-medium">{description}</p>

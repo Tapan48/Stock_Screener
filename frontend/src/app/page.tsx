@@ -95,10 +95,10 @@ export default function Home() {
   const showTables = !loading && !loadError;
 
   return (
-    <main className="container mx-auto p-4 space-y-4">
+    <main className="container mx-auto space-y-3 px-3 py-3 sm:space-y-4 sm:p-4">
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
-          <CardTitle className="text-2xl font-bold">Stock Signals</CardTitle>
+          <CardTitle className="text-xl font-bold sm:text-2xl">Stock Signals</CardTitle>
           <div className="text-sm text-gray-500">
             Last update: {lastUpdate || "N/A"}
           </div>
@@ -277,8 +277,8 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
         {section.editable && <WatchlistAdd onAdded={onChange} />}
         {removeError && <p className="mb-2 text-sm text-red-600" aria-live="polite">{removeError}</p>}
         {/* Phones: one card per stock. Larger screens: the full table. */}
-        <ul aria-label={`${section.title} list`} className="space-y-2 md:hidden">
-          {visible.length === 0 && <li className="rounded-md border p-3 text-center text-sm">{emptyText}</li>}
+        <ul aria-label={`${section.title} list`} className="space-y-3 md:hidden">
+          {visible.length === 0 && <li className="rounded-lg border p-4 text-center text-sm">{emptyText}</li>}
           {visible.map(({ stock, label }) => (
             <StockCard
               key={stock.symbol}
@@ -454,27 +454,48 @@ function StockCard({ stock, label, position, action }: {
   position?: Position | null;
   action: React.ReactNode;
 }) {
+  const change = stock.change_percent ?? 0;
   return (
-    <li className="rounded-md border p-3">
-      <div className="flex items-center gap-2">
-        <Link href={`/stock/${stock.symbol}`} className="font-semibold text-blue-700 underline">{stock.symbol}</Link>
-        <Badge variant={badgeVariant(label)}>{label}</Badge>
-        <span className="ml-auto font-medium">{inr(stock.close || 0)}</span>
-        {action}
-      </div>
-      {stock.reason && <p className="mt-1 text-xs text-gray-500">{stock.reason}</p>}
-      {position && (
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-          <span className="text-gray-600">Qty {position.qty.toLocaleString("en-IN")} · Avg {inr(position.avg)}</span>
-          <span className={`font-medium ${pnlClass(position.pnl)}`}>
-            {signedInr(position.pnl)} ({position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%)
-          </span>
+    <li className="rounded-lg border p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1.5">
+          <Link href={`/stock/${stock.symbol}`} className="block text-base font-semibold text-blue-700 underline">
+            {stock.symbol}
+          </Link>
+          <Badge variant={badgeVariant(label)}>{label}</Badge>
         </div>
+        <div className="text-right">
+          <p className="text-base font-semibold">{inr(stock.close || 0)}</p>
+          <p className={`text-xs ${pnlClass(change)}`}>{change >= 0 ? "+" : ""}{change.toFixed(2)}% today</p>
+        </div>
+      </div>
+      {stock.reason && <p className="mt-3 text-sm leading-snug text-gray-600">{stock.reason}</p>}
+      {position && (
+        <dl className="mt-3 grid grid-cols-3 gap-2 rounded-md bg-gray-50 p-3 text-sm">
+          <div>
+            <dt className="text-xs text-gray-500">Qty</dt>
+            <dd className="font-medium">{position.qty.toLocaleString("en-IN")}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">Avg cost</dt>
+            <dd className="font-medium">{inr(position.avg)}</dd>
+          </div>
+          <div className="text-right">
+            <dt className="text-xs text-gray-500">P&amp;L</dt>
+            <dd className={`font-medium ${pnlClass(position.pnl)}`}>
+              {signedInr(position.pnl)}
+              <span className="block text-xs">{position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%</span>
+            </dd>
+          </div>
+        </dl>
       )}
-      <div className="mt-1 flex items-center gap-1 text-xs text-gray-600">
-        <span>RSI {(stock.indicators?.rsi || 0).toFixed(1)}</span>
-        <RsiTrend direction={stock.indicators?.rsi_direction} />
-        <span>· MA44 {inr(stock.indicators?.ma_44 || 0)}</span>
+      <div className="mt-3 flex items-center gap-3 text-xs text-gray-600">
+        <span className="flex items-center gap-1">
+          RSI {(stock.indicators?.rsi || 0).toFixed(1)}
+          <RsiTrend direction={stock.indicators?.rsi_direction} />
+        </span>
+        <span>MA44 {inr(stock.indicators?.ma_44 || 0)}</span>
+        {action && <span className="ml-auto -my-2">{action}</span>}
       </div>
     </li>
   );

@@ -23,7 +23,8 @@ test("phone layout shows stock cards without sideways scrolling", async ({ page 
   await expect(sbin).toContainText("SBIN");
   await expect(sbin).toContainText("SELL");
   await expect(sbin).toContainText("Stalling at upper Bollinger band");
-  await expect(sbin).toContainText("Qty 20");
+  await expect(sbin).toContainText("Qty");
+  await expect(sbin).toContainText("20");
   await expect(watchlist.getByRole("button", { name: "Remove INFY from watchlist" })).toBeVisible();
 
   // Filters work on cards.
@@ -37,6 +38,10 @@ test("phone layout shows stock cards without sideways scrolling", async ({ page 
 
   await holdings.getByRole("link", { name: "SBIN", exact: true }).click();
   await expect(page.getByLabel("SBIN price chart").locator("svg path.recharts-curve").first()).toBeVisible();
+  // Stock page on a phone: latest values up top, and a short table (Date, Close, Change, RSI).
+  await expect(page.getByLabel("Latest values")).toContainText("RSI");
+  await expect(page.getByRole("columnheader", { name: "Close", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Open", exact: true })).toBeHidden();
   expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
   expect(errors).toEqual([]);
 });
