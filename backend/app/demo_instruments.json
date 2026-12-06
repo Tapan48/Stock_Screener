@@ -48,5 +48,30 @@
     "instrument_token": 2953217,
     "tradingsymbol": "TCS",
     "name": "TATA CONSULTANCY SERV LT"
+  },
+  {
+    "instrument_token": 2939649,
+    "tradingsymbol": "LT",
+    "name": "LARSEN & TOUBRO"
+  },
+  {
+    "instrument_token": 2815745,
+    "tradingsymbol": "MARUTI",
+    "name": "MARUTI SUZUKI INDIA"
+  },
+  {
+    "instrument_token": 857857,
+    "tradingsymbol": "SUNPHARMA",
+    "name": "SUN PHARMACEUTICAL IND L"
+  },
+  {
+    "instrument_token": 895745,
+    "tradingsymbol": "TATASTEEL",
+    "name": "TATA STEEL"
+  },
+  {
+    "instrument_token": 969473,
+    "tradingsymbol": "WIPRO",
+    "name": "WIPRO"
   }
 ]

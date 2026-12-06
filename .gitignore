@@ -69,3 +69,7 @@ coverage.xml
 
 # Private Kite session and atomic-write temporary files
 .kite-session*
+
+# Personal watchlist saved from the dashboard
+backend/app/watchlist.json
+backend/app/.watchlist-*
