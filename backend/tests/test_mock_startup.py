@@ -108,6 +108,30 @@ class MockStartupTests(unittest.TestCase):
             self.assertTrue(self.client.get("/health").json()["websocket_active"])
         self.assertEqual(self.main.manager.active_connections, [])
 
+    def test_signal_reasons_name_the_rule_and_numbers(self):
+        def evaluate(rsi, close, ma_44, bb_lower, bb_upper, rsi_dir, ma_dir="CONSTANT"):
+            latest = {"rsi": rsi, "close": close, "ma_44": ma_44, "bb_lower": bb_lower, "bb_upper": bb_upper}
+            with patch.object(self.main, "get_indicator_directions", return_value={"rsi_direction": rsi_dir, "ma_44_direction": ma_dir}):
+                return self.main.evaluate_signal(latest, None)
+
+        self.assertEqual(evaluate(28, 110, 100, 90, 120, "ASCENDING"),
+                         ("BUY", "Oversold bounce: RSI 28 and rising, price above MA44 ₹100.00"))
+        self.assertEqual(evaluate(40, 80, 100, 85, 120, "DESCENDING"),
+                         ("SELL", "Breakdown: price below lower Bollinger band (₹85.00), RSI 40 and falling"))
+        self.assertEqual(evaluate(50, 105, 100, 90, 120, "ASCENDING"),
+                         ("HOLD", "No buy or sell setup: RSI 50 and rising, price above MA44 ₹100.00"))
+        self.assertEqual(evaluate(50, 95, 1500, 90, 120, "CONSTANT")[1],
+                         "No buy or sell setup: RSI 50 and flat, price below MA44 ₹1,500.00")
+
+        data = self.client.get("/api/stocks/signals").json()
+        stocks = data["buy_signals"] + data["sell_signals"] + data["hold_signals"]
+        self.assertTrue(all(stock["reason"] for stock in stocks))
+        reasons = {stock["symbol"]: stock["reason"] for stock in stocks}
+        self.assertTrue(reasons["INFY"].startswith("Pullback in uptrend"))
+        self.assertTrue(reasons["SBIN"].startswith("Stalling at upper Bollinger band"))
+        holdings = self.client.get("/api/stocks/holdings").json()["holdings"]
+        self.assertTrue(all(stock["reason"] for stock in holdings))
+
     def test_watchlist_search_add_and_remove(self):
         def watchlist():
             data = self.client.get("/api/stocks/signals").json()

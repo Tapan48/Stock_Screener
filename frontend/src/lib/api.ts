@@ -22,6 +22,8 @@ export interface StockData {
   volume: number;
   timestamp: string;
   signal: Signal;
+  // Plain-English rule behind the signal, e.g. "Breakdown: price below lower Bollinger band…".
+  reason: string;
   source: StockSource;
   // Holdings only.
   quantity?: number | null;

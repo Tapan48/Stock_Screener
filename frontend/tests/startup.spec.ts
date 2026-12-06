@@ -29,7 +29,9 @@ test("offline dashboard, holdings and watchlist filters, watchlist editing, hist
   await expect(page.locator("main")).not.toContainText("NaN");
   // Holdings: SELL first, BUY reads as "Add more".
   await expect(rows(holdings).first()).toContainText("SBIN");
-  await expect(rows(holdings).first().locator("td").nth(1)).toHaveText("SELL");
+  await expect(rows(holdings).first().locator("td").nth(1).locator("[data-slot=badge]")).toHaveText("SELL");
+  // Each signal explains the rule behind it.
+  await expect(rows(holdings).first().locator("td").nth(1)).toContainText("Stalling at upper Bollinger band");
   await expect(filter(holdings, "Add more (0)")).toBeVisible();
   await filter(holdings, "SELL (1)").click();
   await expect(rows(holdings)).toHaveCount(1);
@@ -41,10 +43,11 @@ test("offline dashboard, holdings and watchlist filters, watchlist editing, hist
   await expect(rows(watchlist).first()).toContainText("INFY");
   await filter(watchlist, "BUY (1)").click();
   await expect(rows(watchlist)).toHaveCount(1);
-  await expect(rows(watchlist).first().locator("td").nth(1)).toHaveText("BUY");
+  await expect(rows(watchlist).first().locator("td").nth(1).locator("[data-slot=badge]")).toHaveText("BUY");
+  await expect(rows(watchlist).first().locator("td").nth(1)).toContainText("Pullback in uptrend");
   await filter(watchlist, "Wait (6)").click();
   await expect(rows(watchlist)).toHaveCount(6);
-  expect(new Set(await rows(watchlist).locator("td:nth-child(2)").allTextContents())).toEqual(new Set(["Wait"]));
+  expect(new Set(await rows(watchlist).locator("td:nth-child(2) [data-slot=badge]").allTextContents())).toEqual(new Set(["Wait"]));
   await filter(watchlist, "All (7)").click();
   await expect(rows(watchlist)).toHaveCount(7);
   // Watchlist editing: search suggests stocks, add puts them in the section, remove takes them out.

@@ -55,7 +55,7 @@ export default function Home() {
       setStockSignals((previous) => {
         const stocks = [...previous.buy_signals, ...previous.sell_signals, ...previous.hold_signals].map((stock) => {
           const update = updates.find((item) => item.symbol === stock.symbol);
-          return update ? { ...stock, close: update.price, volume: update.volume, timestamp: update.timestamp, signal: update.signal } : stock;
+          return update ? { ...stock, close: update.price, volume: update.volume, timestamp: update.timestamp, signal: update.signal, reason: update.reason ?? stock.reason } : stock;
         });
         return {
           data_mode: message.data_mode,
@@ -297,8 +297,9 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
                   <TableCell className="font-medium">
                     <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-w-72 whitespace-normal">
                     <Badge variant={badgeVariant(label)}>{label}</Badge>
+                    {stock.reason && <p className="mt-1 text-xs text-gray-500">{stock.reason}</p>}
                   </TableCell>
                   <TableCell>₹{(stock.close || 0).toLocaleString("en-IN")}</TableCell>
                   {section.showPosition && <PositionCells position={getPosition(stock)} />}

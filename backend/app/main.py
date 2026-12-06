@@ -327,48 +327,54 @@ def get_indicator_directions(df, lookback=5):
     return directions
 
 # --- ENHANCED TRADING LOGIC WITH DIRECTION ---
-def apply_trading_logic_with_direction(latest, df):
+def evaluate_signal(latest, df):
+    """BUY/SELL/HOLD plus the plain-English reason: which rule matched, with the numbers behind it."""
     rsi = latest["rsi"]
     close = latest["close"]
     ma_44 = latest["ma_44"]
     bb_upper = latest["bb_upper"]
     bb_lower = latest["bb_lower"]
-    
+
     directions = get_indicator_directions(df)
+    rsi_dir = directions.get("rsi_direction")
+    ma_dir = directions.get("ma_44_direction")
     bb_position = (close - bb_lower) / (bb_upper - bb_lower) if (bb_upper - bb_lower) > 0 else 0.5
-    
-    # Enhanced BUY CONDITIONS
-    buy_conditions = [
-        rsi < 30 and close > ma_44 and directions.get("rsi_direction") == "ASCENDING",
-        rsi < 35 and close <= bb_lower * 1.02 and close > ma_44 * 0.95 and 
-        directions.get("rsi_direction") == "ASCENDING" and 
-        directions.get("ma_44_direction") in ["ASCENDING", "CONSTANT"],
-        rsi > 30 and rsi < 45 and close > ma_44 and bb_position < 0.4 and
-        directions.get("rsi_direction") == "ASCENDING" and
-        directions.get("ma_44_direction") == "ASCENDING",
-        rsi > 50 and rsi < 70 and close > bb_upper and close > ma_44 * 1.02 and
-        directions.get("rsi_direction") == "ASCENDING"
+    r = f"RSI {rsi:.0f}"
+    ma = f"MA44 ₹{ma_44:,.2f}"
+
+    # Rules are checked in order; BUY wins over SELL, as before.
+    buy_rules = [
+        (rsi < 30 and close > ma_44 and rsi_dir == "ASCENDING",
+         f"Oversold bounce: {r} and rising, price above {ma}"),
+        (rsi < 35 and close <= bb_lower * 1.02 and close > ma_44 * 0.95 and rsi_dir == "ASCENDING"
+         and ma_dir in ["ASCENDING", "CONSTANT"],
+         f"Bounce off lower Bollinger band (₹{bb_lower:,.2f}): {r} and rising, MA44 not falling"),
+        (30 < rsi < 45 and close > ma_44 and bb_position < 0.4 and rsi_dir == "ASCENDING" and ma_dir == "ASCENDING",
+         f"Pullback in uptrend: {r} and rising, price above a rising {ma}, low in its Bollinger range"),
+        (50 < rsi < 70 and close > bb_upper and close > ma_44 * 1.02 and rsi_dir == "ASCENDING",
+         f"Breakout: price above upper Bollinger band (₹{bb_upper:,.2f}), {r} and rising"),
     ]
-    
-    # Enhanced SELL CONDITIONS
-    sell_conditions = [
-        rsi > 70 and close < ma_44 and directions.get("rsi_direction") == "DESCENDING",
-        rsi > 65 and close >= bb_upper * 0.98 and close < ma_44 * 1.05 and
-        directions.get("rsi_direction") == "DESCENDING" and
-        directions.get("ma_44_direction") in ["DESCENDING", "CONSTANT"],
-        rsi < 70 and rsi > 55 and close < ma_44 and bb_position > 0.6 and
-        directions.get("rsi_direction") == "DESCENDING" and
-        directions.get("ma_44_direction") == "DESCENDING",
-        rsi < 50 and rsi > 30 and close < bb_lower and close < ma_44 * 0.98 and
-        directions.get("rsi_direction") == "DESCENDING"
+    sell_rules = [
+        (rsi > 70 and close < ma_44 and rsi_dir == "DESCENDING",
+         f"Overbought and weakening: {r} and falling, price below {ma}"),
+        (rsi > 65 and close >= bb_upper * 0.98 and close < ma_44 * 1.05 and rsi_dir == "DESCENDING"
+         and ma_dir in ["DESCENDING", "CONSTANT"],
+         f"Stalling at upper Bollinger band (₹{bb_upper:,.2f}): {r} and falling, MA44 not rising"),
+        (55 < rsi < 70 and close < ma_44 and bb_position > 0.6 and rsi_dir == "DESCENDING" and ma_dir == "DESCENDING",
+         f"Rally fading in downtrend: {r} and falling, price below a falling {ma}"),
+        (30 < rsi < 50 and close < bb_lower and close < ma_44 * 0.98 and rsi_dir == "DESCENDING",
+         f"Breakdown: price below lower Bollinger band (₹{bb_lower:,.2f}), {r} and falling"),
     ]
-    
-    if any(buy_conditions):
-        return "BUY"
-    elif any(sell_conditions):
-        return "SELL"
-    else:
-        return "HOLD"
+    for matched, reason in buy_rules:
+        if matched:
+            return "BUY", reason
+    for matched, reason in sell_rules:
+        if matched:
+            return "SELL", reason
+    trend = {"ASCENDING": "rising", "DESCENDING": "falling"}.get(rsi_dir, "flat")
+    side = "above" if close >= ma_44 else "below"
+    return "HOLD", f"No buy or sell setup: {r} and {trend}, price {side} {ma}"
+
 
 # --- PYDANTIC MODELS ---
 class StockIndicator(BaseModel):
@@ -389,6 +395,7 @@ class StockSignal(BaseModel):
     change_percent: Optional[float] = None
     volume: Optional[int] = None
     signal: Literal["BUY", "SELL", "HOLD"]
+    reason: str
     source: Literal["holding", "watchlist"]
     indicators: StockIndicator
     timestamp: Optional[str] = None
@@ -418,6 +425,7 @@ class LiveStockUpdate(BaseModel):
     change_percent: float
     volume: int
     signal: str
+    reason: Optional[str] = None
     timestamp: str
 
 # --- WEBSOCKET CONNECTION MANAGER ---
@@ -589,7 +597,7 @@ def get_stock_signals():
         if token in indicators:
             latest = indicators[token]
             df = historical_data[token]
-            signal = apply_trading_logic_with_direction(latest, df)
+            signal, reason = evaluate_signal(latest, df)
             directions = get_indicator_directions(df)
             
             stock_signal = StockSignal(
@@ -600,6 +608,7 @@ def get_stock_signals():
                 change_percent=latest.get("change_percent", 0),
                 volume=latest.get("volume", 0),
                 signal=signal,
+                reason=reason,
                 source="watchlist",
                 indicators=StockIndicator(
                     rsi=latest["rsi"],
@@ -627,7 +636,7 @@ def get_stock_signals():
         if token in indicators:
             latest = indicators[token]
             df = historical_data[token]
-            signal = apply_trading_logic_with_direction(latest, df)
+            signal, reason = evaluate_signal(latest, df)
             directions = get_indicator_directions(df)
             
             stock_signal = StockSignal(
@@ -638,6 +647,7 @@ def get_stock_signals():
                 change_percent=latest.get("change_percent", 0),
                 volume=latest.get("volume", 0),
                 signal=signal,
+                reason=reason,
                 source="holding",
                 **position_fields(stock, token),
                 indicators=StockIndicator(
@@ -722,7 +732,7 @@ async def get_holdings_stocks():
             )
             
             # Apply trading logic
-            signal_result = apply_trading_logic_with_direction(indicator_data, historical_data[token])
+            signal_result, reason = evaluate_signal(indicator_data, historical_data[token])
             
             # Create stock signal
             stock_signal = StockSignal(
@@ -733,6 +743,7 @@ async def get_holdings_stocks():
                 change_percent=indicator_data.get("change_percent", 0),
                 volume=indicator_data.get("volume", 0),
                 signal=signal_result,  # signal_result is already a string
+                reason=reason,
                 source="holding",
                 **position_fields(stock, token),
                 indicators=stock_indicator,
@@ -912,13 +923,15 @@ def on_ticks(ws, ticks):
             stock = next((s for s in buy_stocks_list + sell_stocks_list if s["instrument_token"] == tick["instrument_token"]), None)
             if stock is None:
                 continue
+            signal, reason = evaluate_signal(indicators[stock["instrument_token"]], historical_data[stock["instrument_token"]])
             update = LiveStockUpdate(
                 symbol=stock["tradingsymbol"],
                 price=tick.get("last_price", 0),
                 change=tick.get("change", 0),
                 change_percent=tick.get("change_percent", 0),
                 volume=tick.get("volume_traded", 0),
-                signal=apply_trading_logic_with_direction(indicators[stock["instrument_token"]], historical_data[stock["instrument_token"]]),
+                signal=signal,
+                reason=reason,
                 timestamp=datetime.now().isoformat()
             )
             # Broadcast to all connected clients
@@ -1026,8 +1039,8 @@ async def broadcast_live_updates():
                     if token in indicators:
                         latest = indicators[token]
                         df = historical_data[token]
-                        signal = apply_trading_logic_with_direction(latest, df)
-                        
+                        signal, reason = evaluate_signal(latest, df)
+
                         live_update = LiveStockUpdate(
                             symbol=stock["tradingsymbol"],
                             price=latest["close"],
@@ -1035,6 +1048,7 @@ async def broadcast_live_updates():
                             change_percent=latest.get("change_percent", 0),
                             volume=latest.get("volume", 0),
                             signal=signal,
+                            reason=reason,
                             timestamp=datetime.now().isoformat()
                         )
                         live_updates.append(live_update)
