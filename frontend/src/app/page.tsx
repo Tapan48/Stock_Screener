@@ -128,7 +128,7 @@ export default function Home() {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
           <CardTitle className="text-xl font-bold sm:text-2xl">Stock Signals</CardTitle>
-          <div className="text-sm text-gray-500">
+          <div className="text-sm text-muted-foreground">
             Last update: {lastUpdate || "N/A"}
           </div>
         </CardHeader>
@@ -136,14 +136,14 @@ export default function Home() {
           <div className="space-y-4">
             {lastUpdate && <DataModeNotice mode={stockSignals.data_mode} />}
             {loading && <p role="status">Loading stock signals…</p>}
-            {loadError && <p role="alert" className="text-red-600">{loadError}</p>}
+            {loadError && <p role="alert" className="text-red-400">{loadError}</p>}
             {connectionError && (
-              <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-md p-4">
+              <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-md p-4">
                 <p className="text-sm">{connectionError}</p>
               </div>
             )}
             {showTables && (
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-muted-foreground">
                 Holdings come from your Kite account and are checked for SELL signals.
                 Watchlist stocks you don&apos;t own yet are checked for BUY signals.
               </p>
@@ -198,7 +198,7 @@ function getPosition(stock: StockData): Position | null {
 const inr = (value: number) =>
   `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const signedInr = (value: number) => `${value >= 0 ? "+" : "-"}${inr(Math.abs(value))}`;
-const pnlClass = (value: number) => (value >= 0 ? "text-green-700" : "text-red-600");
+const pnlClass = (value: number) => (value >= 0 ? "text-green-400" : "text-red-400");
 
 function PositionSummary({ positions }: { positions: Position[] }) {
   const invested = positions.reduce((sum, p) => sum + p.invested, 0);
@@ -216,7 +216,7 @@ function PositionSummary({ positions }: { positions: Position[] }) {
     <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
       {items.map((item) => (
         <div key={item.label} className="rounded-md border p-3">
-          <dt className="text-sm text-gray-500">{item.label}</dt>
+          <dt className="text-sm text-muted-foreground">{item.label}</dt>
           <dd className={`text-lg font-semibold ${item.tone ?? ""}`}>{item.value}</dd>
         </div>
       ))}
@@ -253,7 +253,7 @@ const labelOf = (stock: StockData): Label =>
 
 function badgeVariant(label: Label) {
   if (label === "SELL") return "destructive";
-  if (label === "BUY" || label === "Add more") return "default";
+  if (label === "BUY" || label === "Add more") return "success";
   return "secondary";
 }
 
@@ -279,7 +279,7 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
     .sort((a, b) => section.order.indexOf(a.label) - section.order.indexOf(b.label) || a.stock.symbol.localeCompare(b.stock.symbol));
   const visible = filter === "all" ? rows : rows.filter((row) => row.label === filter);
   const count = (label: Label) => rows.filter((row) => row.label === label).length;
-  const itemClass = "px-3 py-2 sm:px-4 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800";
+  const itemClass = "px-3 py-2 sm:px-4 data-[state=on]:bg-blue-500/20 data-[state=on]:text-blue-300";
   const removeButton = (symbol: string) => (
     <Button
       variant="ghost"
@@ -318,7 +318,7 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
           <PositionSummary positions={stocks.flatMap((stock) => getPosition(stock) ?? [])} />
         )}
         {section.editable && <WatchlistAdd onAdded={onChange} />}
-        {removeError && <p className="mb-2 text-sm text-red-600" aria-live="polite">{removeError}</p>}
+        {removeError && <p className="mb-2 text-sm text-red-400" aria-live="polite">{removeError}</p>}
         {/* Phones: one card per stock. Larger screens: the full table. */}
         <ul aria-label={`${section.title} list`} className="space-y-3 md:hidden">
           {visible.length === 0 && <li className="rounded-lg border p-4 text-center text-sm">{emptyText}</li>}
@@ -363,13 +363,13 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
                 </TableRow>
               )}
               {visible.map(({ stock, label }) => (
-                <TableRow key={stock.symbol} className="hover:bg-gray-50">
+                <TableRow key={stock.symbol} className="hover:bg-muted/50">
                   <TableCell className="font-medium">
-                    <Link href={`/stock/${stock.symbol}`} className="text-blue-700 underline">{stock.symbol}</Link>
+                    <Link href={`/stock/${stock.symbol}`} className="text-blue-400 underline">{stock.symbol}</Link>
                   </TableCell>
                   <TableCell className="max-w-72 whitespace-normal">
                     <Badge variant={badgeVariant(label)}>{label}</Badge>
-                    {stock.reason && <p className="mt-1 text-xs text-gray-500">{stock.reason}</p>}
+                    {stock.reason && <p className="mt-1 text-xs text-muted-foreground">{stock.reason}</p>}
                   </TableCell>
                   <TableCell>₹{(stock.close || 0).toLocaleString("en-IN")}</TableCell>
                   {section.showPosition && <PositionCells position={getPosition(stock)} />}
@@ -378,10 +378,10 @@ function StockSection({ section, stocks, onChange }: { section: Section; stocks:
                     <div className="flex items-center space-x-1">
                       <span>{(stock.indicators?.rsi || 0).toFixed(1)}</span>
                       {stock.indicators?.rsi_direction === "ASCENDING" ? (
-                        <TrendingUp className="w-4 h-4 text-green-500" />
+                        <TrendingUp className="w-4 h-4 text-green-400" />
                       ) : stock.indicators?.rsi_direction === "DESCENDING" ? (
-                        <TrendingDown className="w-4 h-4 text-red-500" />
-                      ) : <Minus className="w-4 h-4 text-gray-500" />}
+                        <TrendingDown className="w-4 h-4 text-red-400" />
+                      ) : <Minus className="w-4 h-4 text-muted-foreground" />}
                     </div>
                   </TableCell>
                   <TableCell>₹{(stock.indicators?.ma_44 || 0).toLocaleString("en-IN")}</TableCell>
@@ -480,15 +480,15 @@ function WatchlistAdd({ onAdded }: { onAdded: () => Promise<void> }) {
         ))}
       </datalist>
       <Button type="submit" disabled={busy || !query.trim()}>{busy ? "Adding…" : "Add"}</Button>
-      {error && <p className="w-full text-sm text-red-600" aria-live="polite">{error}</p>}
+      {error && <p className="w-full text-sm text-red-400" aria-live="polite">{error}</p>}
     </form>
   );
 }
 
 function RsiTrend({ direction }: { direction?: string }) {
-  if (direction === "ASCENDING") return <TrendingUp className="w-4 h-4 text-green-500" aria-label="rising" />;
-  if (direction === "DESCENDING") return <TrendingDown className="w-4 h-4 text-red-500" aria-label="falling" />;
-  return <Minus className="w-4 h-4 text-gray-500" aria-label="flat" />;
+  if (direction === "ASCENDING") return <TrendingUp className="w-4 h-4 text-green-400" aria-label="rising" />;
+  if (direction === "DESCENDING") return <TrendingDown className="w-4 h-4 text-red-400" aria-label="falling" />;
+  return <Minus className="w-4 h-4 text-muted-foreground" aria-label="flat" />;
 }
 
 function StockCard({ stock, label, position, action }: {
@@ -502,7 +502,7 @@ function StockCard({ stock, label, position, action }: {
     <li className="rounded-lg border p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
-          <Link href={`/stock/${stock.symbol}`} className="block text-base font-semibold text-blue-700 underline">
+          <Link href={`/stock/${stock.symbol}`} className="block text-base font-semibold text-blue-400 underline">
             {stock.symbol}
           </Link>
           <Badge variant={badgeVariant(label)}>{label}</Badge>
@@ -512,19 +512,19 @@ function StockCard({ stock, label, position, action }: {
           <p className={`text-xs ${pnlClass(change)}`}>{change >= 0 ? "+" : ""}{change.toFixed(2)}% today</p>
         </div>
       </div>
-      {stock.reason && <p className="mt-3 text-sm leading-snug text-gray-600">{stock.reason}</p>}
+      {stock.reason && <p className="mt-3 text-sm leading-snug text-muted-foreground">{stock.reason}</p>}
       {position && (
-        <dl className="mt-3 grid grid-cols-3 gap-2 rounded-md bg-gray-50 p-3 text-sm">
+        <dl className="mt-3 grid grid-cols-3 gap-2 rounded-md bg-muted p-3 text-sm">
           <div>
-            <dt className="text-xs text-gray-500">Qty</dt>
+            <dt className="text-xs text-muted-foreground">Qty</dt>
             <dd className="font-medium">{position.qty.toLocaleString("en-IN")}</dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Avg cost</dt>
+            <dt className="text-xs text-muted-foreground">Avg cost</dt>
             <dd className="font-medium">{inr(position.avg)}</dd>
           </div>
           <div className="text-right">
-            <dt className="text-xs text-gray-500">P&amp;L</dt>
+            <dt className="text-xs text-muted-foreground">P&amp;L</dt>
             <dd className={`font-medium ${pnlClass(position.pnl)}`}>
               {signedInr(position.pnl)}
               <span className="block text-xs">{position.pnlPercent >= 0 ? "+" : ""}{position.pnlPercent.toFixed(2)}%</span>
@@ -532,7 +532,7 @@ function StockCard({ stock, label, position, action }: {
           </div>
         </dl>
       )}
-      <div className="mt-3 flex items-center gap-3 text-xs text-gray-600">
+      <div className="mt-3 flex items-center gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           RSI {(stock.indicators?.rsi || 0).toFixed(1)}
           <RsiTrend direction={stock.indicators?.rsi_direction} />

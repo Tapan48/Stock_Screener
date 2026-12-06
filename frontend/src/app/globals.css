@@ -116,6 +116,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html.dark {
+    /* Native inputs, scrollbars and pickers follow the dark theme too. */
+    color-scheme: dark;
+  }
   body {
     @apply bg-background text-foreground;
   }
