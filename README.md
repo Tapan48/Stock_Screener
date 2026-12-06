@@ -161,9 +161,31 @@ compact card instead of a wide table row.
 If the Mac's address isn't detected, set it yourself with `LAN_HOST=192.168.x.x`.
 Your Mac's Wi-Fi address can change; the backend prints the current one at start.
 
-With `ALLOW_LAN` on, **anyone on that Wi-Fi can open the dashboard** and see your
-holdings and edit the watchlist (they never get your Kite token). Use it only on a
-network you trust, such as home Wi-Fi, and leave it off otherwise.
+With `ALLOW_LAN` on and no password, **anyone on that Wi-Fi can open the dashboard**
+and see your holdings and edit the watchlist (they never get your Kite token). Set
+`APP_PASSWORD` (next section) so only you can, and use it only on a network you trust.
+
+## Password login
+
+Set a password to lock the dashboard, the API and live updates behind a login page:
+
+```bash
+# backend/app/.env
+APP_PASSWORD=choose-a-long-password
+```
+
+Restart the backend. Opening the dashboard (on the Mac or phone) now shows a login
+page; after logging in you stay logged in on that device for 30 days
+(`APP_SESSION_DAYS` changes this). **Log out** is at the top of every page.
+
+- The browser only keeps a signed, httpOnly cookie; the password is never stored in it.
+- Changing `APP_PASSWORD` logs out every device.
+- After 5 wrong passwords in 15 minutes, logins from that device are paused for a while.
+- The signing key is generated on first use in `backend/app/.app-session-secret`
+  (ignored by Git), or set `APP_SESSION_SECRET` yourself.
+- With no `APP_PASSWORD`, nothing changes: the dashboard opens without a login.
+
+Set a password before putting the app anywhere other people can reach it.
 
 ## Verification
 
@@ -184,6 +206,7 @@ pnpm build
 pnpm exec playwright install chromium
 pnpm test:e2e
 pnpm test:auth
+pnpm test:login
 ```
 
 Playwright starts its own mock API and development frontend on ports 18000 and
@@ -200,6 +223,11 @@ symbols, WebSocket cleanup, and recovery from an unavailable backend.
 private persistence, restoring a session, expiry and reconnect. It never touches
 your Kite account. Never deploy `backend/tests/auth_test_server.py`; its test-only
 routes are not included in the normal application.
+
+`test:login` runs a demo-mode API with a test password on ports 18002/13002 and
+checks the login page, wrong password, the guarded API and live updates, and log out.
+Test servers ignore `APP_PASSWORD`, Telegram and phone-access settings from your
+`.env`, and the Kite test server never reads your saved watchlist.
 
 ## Main components
 
