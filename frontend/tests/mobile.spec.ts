@@ -38,10 +38,11 @@ test("phone layout shows stock cards without sideways scrolling", async ({ page 
 
   await holdings.getByRole("link", { name: "SBIN", exact: true }).click();
   await expect(page.getByLabel("SBIN price chart").locator("svg path.recharts-curve").first()).toBeVisible();
-  // Stock page on a phone: latest values up top, and a short table (Date, Close, Change, RSI).
+  // Stock page on a phone: latest values up top, and the full table (it scrolls sideways in its box).
   await expect(page.getByLabel("Latest values")).toContainText("RSI");
-  await expect(page.getByRole("columnheader", { name: "Close", exact: true })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Open", exact: true })).toBeHidden();
+  for (const column of ["Date", "Open", "Close", "Volume", "RSI", "BB Lower"]) {
+    await expect(page.getByRole("columnheader", { name: column, exact: true })).toBeVisible();
+  }
   expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
   expect(errors).toEqual([]);
 });

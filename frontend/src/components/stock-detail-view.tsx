@@ -118,19 +118,19 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Date</TableHead>
-                      <TableHead className="hidden md:table-cell">Open</TableHead>
-                      <TableHead className="hidden md:table-cell">High</TableHead>
-                      <TableHead className="hidden md:table-cell">Low</TableHead>
+                      <TableHead className="sticky left-0 z-10 bg-white">Date</TableHead>
+                      <TableHead>Open</TableHead>
+                      <TableHead>High</TableHead>
+                      <TableHead>Low</TableHead>
                       <TableHead>Close</TableHead>
                       <TableHead>Change</TableHead>
-                      <TableHead className="hidden md:table-cell">Volume</TableHead>
+                      <TableHead>Volume</TableHead>
                       {historicalData.history[0].indicators && (
                         <>
                           <TableHead>RSI</TableHead>
-                          <TableHead className="hidden md:table-cell">MA44</TableHead>
-                          <TableHead className="hidden md:table-cell">BB Upper</TableHead>
-                          <TableHead className="hidden md:table-cell">BB Lower</TableHead>
+                          <TableHead>MA44</TableHead>
+                          <TableHead>BB Upper</TableHead>
+                          <TableHead>BB Lower</TableHead>
                         </>
                       )}
                     </TableRow>
@@ -141,10 +141,10 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
 
                       return (
                         <TableRow key={data.date}>
-                          <TableCell>{formatDate(data.date)}</TableCell>
-                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.open)}</TableCell>
-                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.high)}</TableCell>
-                          <TableCell className="hidden md:table-cell">₹{formatPrice(data.low)}</TableCell>
+                          <TableCell className="sticky left-0 z-10 bg-white">{formatDate(data.date)}</TableCell>
+                          <TableCell>₹{formatPrice(data.open)}</TableCell>
+                          <TableCell>₹{formatPrice(data.high)}</TableCell>
+                          <TableCell>₹{formatPrice(data.low)}</TableCell>
                           <TableCell>₹{formatPrice(data.close)}</TableCell>
                           <TableCell>
                             <div
@@ -156,7 +156,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                               {change === null ? "—" : `${change.toFixed(2)}%`}
                             </div>
                           </TableCell>
-                          <TableCell className="hidden md:table-cell">
+                          <TableCell>
                             {data.volume.toLocaleString("en-IN")}
                           </TableCell>
                           {data.indicators && (
@@ -164,13 +164,13 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                               <TableCell>
                                 {data.indicators.rsi?.toFixed(1) ?? "—"}
                               </TableCell>
-                              <TableCell className="hidden md:table-cell">
+                              <TableCell>
                                 ₹{formatPrice(data.indicators.ma_44)}
                               </TableCell>
-                              <TableCell className="hidden md:table-cell">
+                              <TableCell>
                                 ₹{formatPrice(data.indicators.bb_upper)}
                               </TableCell>
-                              <TableCell className="hidden md:table-cell">
+                              <TableCell>
                                 ₹{formatPrice(data.indicators.bb_lower)}
                               </TableCell>
                             </>
