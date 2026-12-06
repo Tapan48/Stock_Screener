@@ -58,8 +58,8 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
   });
 
   return (
-    <main className="container mx-auto p-4">
-      <div className="mb-6">
+    <main className="container mx-auto px-3 py-3 sm:p-4">
+      <div className="mb-3 sm:mb-6">
         <Link
           href="/"
           className="inline-flex items-center text-sm text-blue-600 hover:text-blue-800"
@@ -70,8 +70,8 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-          <CardTitle className="text-2xl font-bold">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-4">
+          <CardTitle className="text-xl font-bold sm:text-2xl">
             {symbol} Historical Data
           </CardTitle>
           <ToggleGroup
@@ -118,7 +118,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Date</TableHead>
+                      <TableHead className="sticky left-0 z-10 bg-white">Date</TableHead>
                       <TableHead>Open</TableHead>
                       <TableHead>High</TableHead>
                       <TableHead>Low</TableHead>
@@ -141,7 +141,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
 
                       return (
                         <TableRow key={data.date}>
-                          <TableCell>{formatDate(data.date)}</TableCell>
+                          <TableCell className="sticky left-0 z-10 bg-white">{formatDate(data.date)}</TableCell>
                           <TableCell>₹{formatPrice(data.open)}</TableCell>
                           <TableCell>₹{formatPrice(data.high)}</TableCell>
                           <TableCell>₹{formatPrice(data.low)}</TableCell>

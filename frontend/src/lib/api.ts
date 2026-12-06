@@ -1,7 +1,14 @@
-export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
-export const WS_BASE_URL = API_BASE_URL.replace(/^http/, "ws");
+// Without NEXT_PUBLIC_API_URL, the API is port 8000 on whatever host served this page, so a
+// phone that opens the dashboard at http://<Mac's Wi-Fi IP>:3000 calls the Mac, not itself.
+export function apiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL;
+  if (configured) return configured.replace(/\/$/, "");
+  if (typeof window === "undefined") return "http://localhost:8000";
+  return `${window.location.protocol}//${window.location.hostname}:8000`;
+}
+export function wsBaseUrl(): string {
+  return apiBaseUrl().replace(/^http/, "ws");
+}
 
 export type DataMode = "mock" | "live";
 export type Signal = "BUY" | "SELL" | "HOLD";
@@ -65,12 +72,12 @@ async function failure(response: Response): Promise<Error> {
   return new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
 }
 async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+  const response = await fetch(`${apiBaseUrl()}${path}`, { signal });
   if (!response.ok) throw await failure(response);
   return response.json();
 }
 async function send(path: string, method: "POST" | "DELETE", body?: unknown): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),

@@ -1,6 +1,7 @@
 "use client";
 
 import { HistoricalDataPoint } from "@/lib/api";
+import { useEffect, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -27,6 +28,7 @@ const COLORS = {
 type Row = {
   date: string;
   close: number;
+  changePercent: number | null;
   ma44: number | null;
   upper: number | null;
   lower: number | null;
@@ -51,6 +53,7 @@ function toRows(history: HistoricalDataPoint[]): Row[] {
       return {
         date: point.date,
         close: point.close,
+        changePercent: point.change_percent,
         ma44: ma_44 ?? null,
         upper,
         lower,
@@ -108,6 +111,59 @@ function LegendItem({ label, swatch }: { label: string; swatch: React.ReactNode 
   );
 }
 
+// Phones get narrower axes, fewer date labels and shorter charts.
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 639px)");
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+function LatestSummary({ row }: { row: Row }) {
+  const change = row.changePercent;
+  const rsiZone = row.rsi === null ? "" : row.rsi >= 70 ? "overbought" : row.rsi <= 30 ? "oversold" : "neutral";
+  const items = [
+    {
+      label: "Close",
+      value: rupees(row.close),
+      note: change === null ? "" : `${change >= 0 ? "+" : ""}${change.toFixed(2)}%`,
+      tone: change === null ? "" : change >= 0 ? "text-green-700" : "text-red-600",
+    },
+    { label: "RSI", value: row.rsi === null ? "—" : row.rsi.toFixed(1), note: rsiZone, tone: "text-gray-500" },
+    {
+      label: "MA44",
+      value: rupees(row.ma44),
+      note: row.ma44 === null ? "" : row.close >= row.ma44 ? "price above" : "price below",
+      tone: "text-gray-500",
+    },
+    {
+      label: "Bollinger band",
+      value: row.lower === null || row.upper === null ? "—" : `${rupees(row.lower)} – ${rupees(row.upper)}`,
+      note: "",
+      tone: "",
+    },
+  ];
+  return (
+    <section aria-label="Latest values" className="space-y-2">
+      <h3 className="text-sm font-medium text-gray-900">Latest · {longDate(row.date)}</h3>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+      {items.map((item) => (
+        <div key={item.label} className="rounded-md border p-3">
+          <dt className="text-xs text-gray-500">{item.label}</dt>
+          <dd className="mt-0.5 text-sm font-semibold sm:text-base">{item.value}</dd>
+          {item.note && <dd className={`text-xs ${item.tone}`}>{item.note}</dd>}
+        </div>
+      ))}
+      </dl>
+    </section>
+  );
+}
+
 const axisProps = {
   stroke: COLORS.grid,
   tick: { fill: COLORS.axis, fontSize: 12 },
@@ -116,12 +172,16 @@ const axisProps = {
 
 export function StockCharts({ symbol, history }: { symbol: string; history: HistoricalDataPoint[] }) {
   const rows = toRows(history);
+  const narrow = useNarrow();
+  const yWidth = narrow ? 52 : 72;
+  const margin = { top: 8, right: narrow ? 4 : 8, bottom: 0, left: narrow ? 0 : 8 };
   const xAxis = (
-    <XAxis dataKey="date" tickFormatter={shortDate} minTickGap={24} {...axisProps} />
+    <XAxis dataKey="date" tickFormatter={shortDate} minTickGap={narrow ? 40 : 24} {...axisProps} />
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
+      {rows.length > 0 && <LatestSummary row={rows[rows.length - 1]} />}
       <figure aria-label={`${symbol} price chart`} className="space-y-2">
         <figcaption className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium text-gray-900">Price with MA44 and Bollinger bands</span>
@@ -131,14 +191,16 @@ export function StockCharts({ symbol, history }: { symbol: string; history: Hist
             <LegendItem label="Bollinger band" swatch={<span className="inline-block h-2.5 w-4 rounded-sm" style={{ backgroundColor: COLORS.band, opacity: 0.35 }} />} />
           </span>
         </figcaption>
-        <ResponsiveContainer width="100%" height={280}>
-          <ComposedChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+        <ResponsiveContainer width="100%" height={narrow ? 230 : 280}>
+          <ComposedChart data={rows} margin={margin}>
             <CartesianGrid stroke={COLORS.grid} vertical={false} />
             {xAxis}
             <YAxis
               domain={["auto", "auto"]}
-              tickFormatter={(value: number) => `₹${value.toLocaleString("en-IN")}`}
-              width={72}
+              tickFormatter={(value: number) =>
+                narrow && value >= 10000 ? `₹${Math.round(value / 1000)}k` : `₹${value.toLocaleString("en-IN")}`
+              }
+              width={yWidth}
               axisLine={false}
               {...axisProps}
             />
@@ -154,13 +216,13 @@ export function StockCharts({ symbol, history }: { symbol: string; history: Hist
 
       <figure aria-label={`${symbol} RSI chart`} className="space-y-2">
         <figcaption className="text-sm font-medium text-gray-900">
-          RSI (14) <span className="font-normal text-gray-500">· above 70 overbought, below 30 oversold</span>
+          RSI (14) <span className="block font-normal text-gray-500 sm:inline">above 70 overbought · below 30 oversold</span>
         </figcaption>
-        <ResponsiveContainer width="100%" height={150}>
-          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+        <ResponsiveContainer width="100%" height={narrow ? 130 : 150}>
+          <LineChart data={rows} margin={margin}>
             <CartesianGrid stroke={COLORS.grid} vertical={false} />
             {xAxis}
-            <YAxis domain={[0, 100]} ticks={[0, 30, 70, 100]} width={72} axisLine={false} {...axisProps} />
+            <YAxis domain={[0, 100]} ticks={[0, 30, 70, 100]} width={yWidth} axisLine={false} {...axisProps} />
             <Tooltip content={<RsiTooltip />} cursor={{ stroke: COLORS.axis, strokeDasharray: "3 3" }} />
             <ReferenceLine y={70} stroke={COLORS.reference} strokeDasharray="4 4" />
             <ReferenceLine y={30} stroke={COLORS.reference} strokeDasharray="4 4" />

@@ -40,9 +40,10 @@ Interactive API docs: **http://localhost:8000/docs**. Stop either server with Ct
 Keep ports 3000 and 8000 available. Start the API before opening the dashboard.
 
 `pnpm dev` runs development mode. For production locally, use `pnpm build` followed
-by `pnpm start`. The frontend defaults to `http://localhost:8000`; set
-`NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API runs elsewhere and restart
-(or rebuild for production). Its WebSocket URL is derived from the same setting.
+by `pnpm start`. The frontend calls the API on port 8000 of whatever host served the
+page (`http://localhost:8000` on the Mac); set `NEXT_PUBLIC_API_URL` in
+`frontend/.env.local` if the API runs elsewhere and restart (or rebuild for
+production). Its WebSocket URL is derived from the same setting.
 
 ## Connect Kite (live mode)
 
@@ -92,7 +93,8 @@ price as today's candle, and the dashboard updates without a restart. Only trade
 made today count, so pre-open ticks never invent a new day. Set
 `SIGNAL_REFRESH_SECONDS` in `.env` to change the interval.
 
-This is a **single-user local app**: run one backend worker, bound to localhost.
+This is a **single-user local app**: run one backend worker, bound to localhost
+(or to your home Wi-Fi with `ALLOW_LAN`, below).
 It does not provide separate accounts for multiple dashboard users. Do not expose
 this instance publicly. For HTTPS hosting, use HTTPS frontend/callback URLs so the
 login state cookie is Secure. Reverse proxies must not log callback query strings;
@@ -114,6 +116,54 @@ In live mode, changes are saved to `backend/app/watchlist.json` (ignored by Git)
 reloaded on restart. Delete that file to go back to the default list in `main.py`
 (`DEFAULT_WATCHLIST`). In mock mode, changes stay in memory and reset on restart, so
 a demo never overwrites your saved list.
+
+## Signal alerts
+
+You get an alert when a signal turns into something to act on: a holding turns
+**SELL** or **Add more**, or a watchlist stock turns **BUY**. The alert shows the
+reason and price and links to the stock's page. Changes back to HOLD/Wait don't alert.
+
+**On your phone, through Telegram** (works with the dashboard closed and the phone
+locked, as a normal notification):
+
+1. In Telegram, message **@BotFather**, send `/newbot` and copy the token.
+2. Add it to `backend/app/.env`: `TELEGRAM_BOT_TOKEN=...`
+3. Open your new bot in Telegram and send it any message.
+4. Run `python backend/app/telegram_alerts.py`. It prints `TELEGRAM_CHAT_ID=...`;
+   add that line to `.env`.
+5. Run it again: you get a test message. Restart the backend.
+
+The backend checks every `SIGNAL_REFRESH_SECONDS` (60 s) in live mode and sends one
+message per check. It needs the backend running on your Mac and Kite connected; a
+change that happened while it was stopped is sent at the first check after you
+reconnect. Demo mode never changes signals, so it sends nothing. Each message (symbol,
+signal, price and reason; no quantities or P&L) goes through Telegram's servers.
+Keep the bot token in `.env` only.
+
+**In the dashboard:** while it's open, the same alerts pop up with a short chime
+(and a buzz on Android) and stay until you dismiss them; the tab title shows the
+count, e.g. `(2) Stock Screener`. Browsers may keep the chime silent until you tap
+the page once.
+
+## Use it on your phone
+
+On the same Wi-Fi as your Mac, the dashboard works on a phone: each stock shows as a
+compact card instead of a wide table row.
+
+1. Add `ALLOW_LAN=true` to `backend/app/.env` and restart the backend
+   (`python backend/app/main.py`). It prints the address to open, e.g.
+   `Phone access on: open http://192.168.0.8:3000`.
+2. Start the frontend as usual with `pnpm dev`; it already listens on your Wi-Fi.
+3. On the phone, open that address.
+4. Connect Kite **on the Mac** (Kite's redirect goes to the Mac's `localhost`). The
+   phone then shows the same live data; after the daily expiry, reconnect on the Mac.
+
+If the Mac's address isn't detected, set it yourself with `LAN_HOST=192.168.x.x`.
+Your Mac's Wi-Fi address can change; the backend prints the current one at start.
+
+With `ALLOW_LAN` on, **anyone on that Wi-Fi can open the dashboard** and see your
+holdings and edit the watchlist (they never get your Kite token). Use it only on a
+network you trust, such as home Wi-Fi, and leave it off otherwise.
 
 ## Verification
 
