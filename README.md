@@ -117,6 +117,18 @@ reloaded on restart. Delete that file to go back to the default list in `main.py
 (`DEFAULT_WATCHLIST`). In mock mode, changes stay in memory and reset on restart, so
 a demo never overwrites your saved list.
 
+## Signal alerts
+
+While the dashboard is open, a pop-up appears with a short chime (and a buzz on
+Android) when a signal turns into something to act on: a holding turns **SELL** or
+**Add more**, or a watchlist stock turns **BUY**. It shows the reason and price, and
+links to the stock's page. Changes back to HOLD/Wait don't alert. Alerts stay until
+you dismiss them, and the tab title shows the count, e.g. `(2) Stock Screener`.
+
+Alerts come only from the open dashboard page: with the page closed or the phone
+locked, nothing arrives. Browsers may keep the chime silent until you tap the page
+once.
+
 ## Use it on your phone
 
 On the same Wi-Fi as your Mac, the dashboard works on a phone: each stock shows as a
