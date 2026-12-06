@@ -4,6 +4,8 @@ A local dashboard for Indian stock screening with RSI, a 44-period moving averag
 Bollinger Bands, and BUY/SELL/HOLD filters. The API is Python/FastAPI; the frontend
 is Next.js 15, React 19, TypeScript, and Tailwind CSS.
 
+Live demo: https://stock-screener-tapan.duckdns.org/
+
 ## Run without Kite (default)
 
 Mock mode works from a fresh checkout without credentials, a network data feed,
