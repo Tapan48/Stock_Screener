@@ -22,7 +22,7 @@ class MockStartupTests(unittest.TestCase):
         # Ignore any real credentials on the developer's machine.
         cls.environment = patch.dict(os.environ, {
             "DATA_MODE": "mock", "API_KEY_TAPAN": "test-key", "ACCESS_TOKEN_TAPAN": "test-token",
-            "ALLOW_LAN": "", "LAN_HOST": "",
+            "ALLOW_LAN": "", "LAN_HOST": "", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": "",
         })
         cls.environment.start()
         # A successful startup must not open an outbound network connection.
@@ -190,6 +190,31 @@ class MockStartupTests(unittest.TestCase):
 
         self.assertEqual(asyncio.run(one_cycle({})), (0, 0))
         self.assertEqual(asyncio.run(one_cycle({1: {"price": 1.0}})), (1, 1))
+
+    def test_refresh_loop_sends_telegram_alert_when_a_signal_turns_actionable(self):
+        main = self.main
+        from types import SimpleNamespace
+        from telegram_alerts import SignalWatch
+
+        def signals(signal):
+            stock = SimpleNamespace(symbol="TCS", source="watchlist", signal=signal, reason="Bounce", close=3480.25)
+            return SimpleNamespace(buy_signals=[], sell_signals=[], hold_signals=[stock])
+
+        bot = MagicMock(enabled=True)
+        # Three checks: starting point, a change to BUY, then no change.
+        with patch.object(main, "DATA_MODE", "live"), patch.object(main.auth, "ready", True), \
+             patch.dict(main.live_prices, {}, clear=True), \
+             patch.object(main, "get_stock_signals", side_effect=[signals("HOLD"), signals("BUY"), signals("BUY")]), \
+             patch.object(main, "telegram", bot), patch.object(main, "signal_watch", SignalWatch()), \
+             patch.object(main.asyncio, "sleep", side_effect=[None, None, None, asyncio.CancelledError]):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(main.refresh_live_signals_loop())
+        bot.send_alerts.assert_called_once_with(
+            [{"symbol": "TCS", "label": "BUY", "section": "Watchlist stock", "reason": "Bounce", "price": 3480.25}],
+            main.ALERT_DASHBOARD_URL,
+        )
+        # Off unless both settings are given (this test run has none).
+        self.assertFalse(main.telegram.enabled)
 
     def test_live_candle_is_appended_on_a_new_day(self):
         main = self.main
