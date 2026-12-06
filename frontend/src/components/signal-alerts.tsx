@@ -65,32 +65,32 @@ export function SignalAlerts({ alerts, onDismiss, onDismissAll }: {
           <button
             type="button"
             onClick={onDismissAll}
-            className="rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-md ring-1 ring-gray-200 hover:bg-gray-50"
+            className="rounded-md bg-popover px-3 py-1.5 text-xs font-medium text-foreground shadow-md ring-1 ring-border hover:bg-muted/50"
           >
             Dismiss all ({alerts.length})
           </button>
         </div>
       )}
       {alerts.map((alert) => (
-        <div key={alert.id} role="alert" className="rounded-lg border bg-white p-3 shadow-lg">
+        <div key={alert.id} role="alert" className="rounded-lg border bg-popover p-3 shadow-lg">
           <div className="flex items-start gap-2">
-            <Bell className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
+            <Bell className="mt-0.5 h-4 w-4 shrink-0 text-blue-400" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                <Link href={`/stock/${alert.symbol}`} className="font-semibold text-blue-600 hover:underline">
+                <Link href={`/stock/${alert.symbol}`} className="font-semibold text-blue-400 hover:underline">
                   {alert.symbol}
                 </Link>
-                <span className="text-gray-500">{alert.section} is now</span>
-                <Badge variant={alert.label === "SELL" ? "destructive" : "default"}>{alert.label}</Badge>
+                <span className="text-muted-foreground">{alert.section} is now</span>
+                <Badge variant={alert.label === "SELL" ? "destructive" : "success"}>{alert.label}</Badge>
               </p>
-              <p className="mt-1 text-sm leading-snug text-gray-600">{alert.reason}</p>
-              <p className="mt-1 text-xs text-gray-500">{price(alert.price)} · {alert.time}</p>
+              <p className="mt-1 text-sm leading-snug text-muted-foreground">{alert.reason}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{price(alert.price)} · {alert.time}</p>
             </div>
             <button
               type="button"
               onClick={() => onDismiss(alert.id)}
               aria-label={`Dismiss ${alert.symbol} alert`}
-              className="-m-2 rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              className="-m-2 rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>

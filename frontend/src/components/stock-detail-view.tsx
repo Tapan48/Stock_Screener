@@ -62,7 +62,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
       <div className="mb-3 sm:mb-6">
         <Link
           href="/"
-          className="inline-flex items-center text-sm text-blue-600 hover:text-blue-800"
+          className="inline-flex items-center text-sm text-blue-400 hover:text-blue-300"
         >
           <ArrowLeft className="w-4 h-4 mr-1" />
           Back to Stock List
@@ -82,19 +82,19 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
           >
             <ToggleGroupItem
               value="30"
-              className="px-4 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
+              className="px-4 py-2 data-[state=on]:bg-blue-500/20 data-[state=on]:text-blue-300"
             >
               30 Days
             </ToggleGroupItem>
             <ToggleGroupItem
               value="60"
-              className="px-4 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
+              className="px-4 py-2 data-[state=on]:bg-blue-500/20 data-[state=on]:text-blue-300"
             >
               60 Days
             </ToggleGroupItem>
             <ToggleGroupItem
               value="90"
-              className="px-4 py-2 data-[state=on]:bg-blue-100 data-[state=on]:text-blue-800"
+              className="px-4 py-2 data-[state=on]:bg-blue-500/20 data-[state=on]:text-blue-300"
             >
               90 Days
             </ToggleGroupItem>
@@ -106,7 +106,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
             {loading ? (
               <div className="text-center py-8">Loading historical data...</div>
             ) : error ? (
-              <div className="text-center py-8 text-red-600">{error}</div>
+              <div className="text-center py-8 text-red-400">{error}</div>
             ) : !historicalData?.history?.length ? (
               <div className="text-center py-8">
                 No historical data available
@@ -118,7 +118,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="sticky left-0 z-10 bg-white">Date</TableHead>
+                      <TableHead className="sticky left-0 z-10 bg-card">Date</TableHead>
                       <TableHead>Open</TableHead>
                       <TableHead>High</TableHead>
                       <TableHead>Low</TableHead>
@@ -141,7 +141,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
 
                       return (
                         <TableRow key={data.date}>
-                          <TableCell className="sticky left-0 z-10 bg-white">{formatDate(data.date)}</TableCell>
+                          <TableCell className="sticky left-0 z-10 bg-card">{formatDate(data.date)}</TableCell>
                           <TableCell>₹{formatPrice(data.open)}</TableCell>
                           <TableCell>₹{formatPrice(data.high)}</TableCell>
                           <TableCell>₹{formatPrice(data.low)}</TableCell>
@@ -149,7 +149,7 @@ export default function StockDetailView({ symbol }: StockDetailViewProps) {
                           <TableCell>
                             <div
                               className={
-                                (change ?? 0) >= 0 ? "text-green-600" : "text-red-600"
+                                (change ?? 0) >= 0 ? "text-green-400" : "text-red-400"
                               }
                             >
                               {(change ?? 0) >= 0 ? "+" : ""}

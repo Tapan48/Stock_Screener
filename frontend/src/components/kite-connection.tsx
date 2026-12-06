@@ -71,23 +71,23 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
   return (
     <ConnectionContext.Provider value={setStatus}>
       <section aria-label="Kite connection" className="container mx-auto px-3 pt-3 sm:px-4 sm:pt-4">
-        <div className="rounded-md border bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-md border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <p role="status" className="font-medium">{description}</p>
             {!error && status?.connected && status.expires_at && (
-              <p className="text-sm text-gray-600">
+              <p className="text-sm text-muted-foreground">
                 Session expires {new Date(status.expires_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST. Login again after expiry.
               </p>
             )}
-            {notice && <p role="alert" className="mt-2 text-sm text-amber-800">{notice}</p>}
+            {notice && <p role="alert" className="mt-2 text-sm text-amber-300">{notice}</p>}
           </div>
           {!error && status?.can_connect && !loginHost && (
-            <p className="text-sm text-gray-600">
+            <p className="text-sm text-muted-foreground">
               {status.connected ? "To reconnect Kite" : "To connect Kite"}, use the dashboard on your Mac, then refresh this page.
             </p>
           )}
           {!error && status?.can_connect && loginHost && (
-            <a href={status.login_url} className="rounded-md bg-blue-700 px-4 py-2 text-white hover:bg-blue-800">
+            <a href={status.login_url} className="rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-500">
               {status.connected || status.status === "expired" ? "Reconnect Kite" : "Connect Kite"}
             </a>
           )}
