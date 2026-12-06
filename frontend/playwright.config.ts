@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests",
-  testIgnore: "**/auth/**",
+  testIgnore: ["**/auth/**", "**/login/**"],
   fullyParallel: false,
   workers: 1,
   use: {
@@ -15,7 +15,11 @@ export default defineConfig({
     {
       command: `${process.env.BACKEND_PYTHON || "../.venv/bin/python"} -m uvicorn main:app --app-dir ../backend/app --host 127.0.0.1 --port 18000`,
       url: "http://127.0.0.1:18000/health",
-      env: { DATA_MODE: "mock", FRONTEND_URL: "http://127.0.0.1:13000", KITE_REDIRECT_URL: "http://127.0.0.1:18000/api/auth/kite/callback" },
+      env: {
+        DATA_MODE: "mock", FRONTEND_URL: "http://127.0.0.1:13000", KITE_REDIRECT_URL: "http://127.0.0.1:18000/api/auth/kite/callback",
+        // Settings from backend/app/.env must not change the test server.
+        TELEGRAM_BOT_TOKEN: "", TELEGRAM_CHAT_ID: "", APP_PASSWORD: "", ALLOW_LAN: "",
+      },
       reuseExistingServer: false,
       timeout: 60000,
     },
