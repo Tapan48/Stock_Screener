@@ -86,6 +86,12 @@ The existing `instrument_tokens.csv` is used if present. If absent, live mode fe
 NSE instruments from Kite after login. The old CSV-cleaning scripts remain optional.
 Real market-data access requires the appropriate active Kite subscription.
 
+During market hours, signals follow the live price: every 60 seconds the backend
+re-calculates RSI, MA44 and the Bollinger bands with each stock's latest traded
+price as today's candle, and the dashboard updates without a restart. Only trades
+made today count, so pre-open ticks never invent a new day. Set
+`SIGNAL_REFRESH_SECONDS` in `.env` to change the interval.
+
 This is a **single-user local app**: run one backend worker, bound to localhost.
 It does not provide separate accounts for multiple dashboard users. Do not expose
 this instance publicly. For HTTPS hosting, use HTTPS frontend/callback URLs so the
