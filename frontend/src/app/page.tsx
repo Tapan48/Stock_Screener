@@ -18,10 +18,11 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useKiteStatusUpdate } from "@/components/kite-connection";
 import { DataModeNotice } from "@/components/data-mode-notice";
+import { SignalAlert, SignalAlerts, chime } from "@/components/signal-alerts";
 import Link from "next/link";
 import { WebSocketManager } from "@/lib/websocket";
 import { Minus, TrendingDown, TrendingUp, X } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 export default function Home() {
   const updateKiteStatus = useKiteStatusUpdate();
@@ -94,6 +95,34 @@ export default function Home() {
   ];
   const showTables = !loading && !loadError;
 
+  // Alert when a stock's signal turns into something to act on. The first load, newly added
+  // stocks and changes back to HOLD/Wait don't alert.
+  const [alerts, setAlerts] = useState<SignalAlert[]>([]);
+  const seenLabels = useRef<Map<string, Label> | null>(null);
+  useEffect(() => {
+    const stocks = [...stockSignals.buy_signals, ...stockSignals.sell_signals, ...stockSignals.hold_signals];
+    if (stocks.length === 0) return;
+    const current = new Map(stocks.map((stock) => [stock.symbol, labelOf(stock)]));
+    const before = seenLabels.current;
+    seenLabels.current = current;
+    if (!before) return;
+    const time = new Date().toLocaleTimeString();
+    const fresh = stocks.flatMap((stock) => {
+      const was = before.get(stock.symbol);
+      const label = labelOf(stock);
+      if (was === undefined || was === label || !ALERT_LABELS.includes(label)) return [];
+      const section = SECTIONS.find((item) => item.source === stock.source)!;
+      return [{
+        id: `${stock.symbol}-${Date.now()}`, symbol: stock.symbol, label, section: section.alertName,
+        reason: stock.reason, price: stock.close, time,
+      }];
+    });
+    if (fresh.length === 0) return;
+    // Newest first; a stock keeps only its latest alert.
+    setAlerts((previous) => [...fresh, ...previous.filter((alert) => !fresh.some((item) => item.symbol === alert.symbol))].slice(0, 5));
+    chime();
+  }, [stockSignals]);
+
   return (
     <main className="container mx-auto space-y-3 px-3 py-3 sm:space-y-4 sm:p-4">
       <Card>
@@ -130,6 +159,11 @@ export default function Home() {
           onChange={refreshSignals}
         />
       ))}
+      <SignalAlerts
+        alerts={alerts}
+        onDismiss={(id) => setAlerts((previous) => previous.filter((alert) => alert.id !== id))}
+        onDismissAll={() => setAlerts([])}
+      />
     </main>
   );
 }
@@ -144,6 +178,8 @@ type Section = {
   order: Label[];
   showPosition?: boolean;
   editable?: boolean;
+  // How an alert names the section, e.g. "Holding is now SELL".
+  alertName: string;
 };
 
 type Position = { qty: number; avg: number; invested: number; value: number; pnl: number; pnlPercent: number; day: number | null };
@@ -192,6 +228,7 @@ const SECTIONS: Section[] = [
   {
     source: "holding",
     title: "My holdings",
+    alertName: "Holding",
     empty: "No holdings found.",
     labels: { SELL: "SELL", HOLD: "HOLD", BUY: "Add more" },
     order: ["SELL", "Add more", "HOLD"],
@@ -200,6 +237,7 @@ const SECTIONS: Section[] = [
   {
     source: "watchlist",
     title: "Watchlist",
+    alertName: "Watchlist stock",
     empty: "No watchlist stocks.",
     // You can't sell a stock you don't own, so SELL here just means "not yet".
     labels: { BUY: "BUY", HOLD: "Wait", SELL: "Wait" },
@@ -207,6 +245,11 @@ const SECTIONS: Section[] = [
     editable: true,
   },
 ];
+
+// Labels worth an alert: time to sell or buy. HOLD and Wait are "nothing to do".
+const ALERT_LABELS: Label[] = ["SELL", "Add more", "BUY"];
+const labelOf = (stock: StockData): Label =>
+  SECTIONS.find((section) => section.source === stock.source)!.labels[stock.signal];
 
 function badgeVariant(label: Label) {
   if (label === "SELL") return "destructive";
