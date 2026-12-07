@@ -1,6 +1,7 @@
 """Offline acceptance tests: startup, contracts, history and WebSocket lifecycle."""
 import asyncio
 import importlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -243,6 +244,34 @@ class MockStartupTests(unittest.TestCase):
             with self.client.websocket_connect("/ws/live", headers={"origin": origin}) as ws:
                 self.assertEqual(ws.receive_json()["type"], "initial_data")
         self.client.cookies.clear()
+
+    def test_ticker_subscribes_with_plain_ints(self):
+        # Holdings read from a CSV carry numpy ints; Kite's subscribe message is JSON and
+        # rejects them, which dropped the live feed with 1006 in live mode.
+        import numpy as np
+        main = self.main
+
+        class FakeTicker:
+            MODE_FULL = "full"
+
+            def __init__(self):
+                self.sent = []
+
+            def subscribe(self, tokens):
+                self.sent.append(json.dumps({"a": "subscribe", "v": tokens}))
+
+            def set_mode(self, mode, tokens):
+                self.sent.append(json.dumps({"a": "mode", "v": [mode, tokens]}))
+
+            def close(self):
+                raise AssertionError("ticker closed")
+
+        ticker = FakeTicker()
+        holding = {"tradingsymbol": "TATAPOWER", "instrument_token": np.int64(877057), "name": "Tata Power"}
+        with patch.object(main, "kws", ticker), patch.object(type(main.auth), "connected", True), \
+                patch.object(main, "sell_stocks_list", [holding]):
+            main.on_connect(ticker, None)
+        self.assertIn(877057, json.loads(ticker.sent[0])["v"])
 
     def test_live_candle_is_appended_on_a_new_day(self):
         main = self.main

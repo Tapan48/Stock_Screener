@@ -205,7 +205,8 @@ def load_sell_stocks_from_holdings():
                             stock_data = stock_info.iloc[0]
                             holdings_stocks.append({
                                 "tradingsymbol": symbol,
-                                "instrument_token": stock_data["instrument_token"],
+                                # pandas gives numpy ints, which Kite's subscribe message can't encode.
+                                "instrument_token": int(stock_data["instrument_token"]),
                                 "name": stock_data["name"],
                                 **position(holding),
                             })
@@ -224,7 +225,7 @@ def load_sell_stocks_from_holdings():
                             if found_instrument:
                                 holdings_stocks.append({
                                     "tradingsymbol": symbol,
-                                    "instrument_token": found_instrument.get('instrument_token'),
+                                    "instrument_token": int(found_instrument.get('instrument_token')),
                                     "name": name,
                                     **position(holding),
                                 })
@@ -968,6 +969,8 @@ def ticker_update(method, token):
         return
     from twisted.internet import reactor
 
+    token = int(token)
+
     def apply():
         if method == "subscribe":
             ticker.subscribe([token])
@@ -1126,7 +1129,8 @@ def on_connect(ws, response):
         return
     print("KiteTicker connected!")
     # Subscribe to all instrument tokens from buy_stocks_list and sell_stocks_list
-    tokens = [stock["instrument_token"] for stock in buy_stocks_list + sell_stocks_list]
+    # Plain ints: a numpy int here makes the subscribe message fail and the ticker drop (1006).
+    tokens = [int(stock["instrument_token"]) for stock in buy_stocks_list + sell_stocks_list]
     ws.subscribe(tokens)
     ws.set_mode(ws.MODE_FULL, tokens)
 
