@@ -1,4 +1,4 @@
-"""Single-user, local Kite login. Broker tokens never leave the backend."""
+"""Kite login, one session per person. Broker tokens never leave the backend."""
 import asyncio
 from datetime import datetime, timedelta
 import hashlib
@@ -275,19 +275,23 @@ class KiteSession:
 
 
 def auth_router(session):
+    """Kite login routes. `session` is one KiteSession, or a function picking the
+    logged-in person's session from the request (each person has their own Kite app)."""
+    resolve = session if callable(session) and not isinstance(session, KiteSession) else lambda request: session
     router = APIRouter(prefix=AUTH_PATH)
 
     @router.get("/status")
-    async def status():
-        await session.check_expiry()
-        return session.status()
+    async def status(request: Request):
+        current = resolve(request)
+        await current.check_expiry()
+        return current.status()
 
     @router.get("/login")
     async def login(request: Request):
-        return session.login(request)
+        return resolve(request).login(request)
 
     @router.get("/callback")
     async def callback(request: Request):
-        return await session.callback(request)
+        return await resolve(request).callback(request)
 
     return router

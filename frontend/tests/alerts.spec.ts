@@ -53,5 +53,6 @@ test("an alert pops up when a signal turns into something to act on", async ({ p
   // The alert links to the stock page.
   inject({ type: "live_updates", data_mode: "mock", data: [update("RELIANCE", "SELL", "Link test")] });
   await alerts.getByRole("link", { name: "RELIANCE" }).click();
-  await expect(page).toHaveURL(/\/stock\/RELIANCE$/);
+  // The first visit to a stock page compiles it in dev mode, which can take a while.
+  await expect(page).toHaveURL(/\/stock\/RELIANCE$/, { timeout: 15_000 });
 });

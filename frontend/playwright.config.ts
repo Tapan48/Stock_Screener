@@ -18,7 +18,7 @@ export default defineConfig({
       env: {
         DATA_MODE: "mock", FRONTEND_URL: "http://127.0.0.1:13000", KITE_REDIRECT_URL: "http://127.0.0.1:18000/api/auth/kite/callback",
         // Settings from backend/app/.env must not change the test server.
-        TELEGRAM_BOT_TOKEN: "", TELEGRAM_CHAT_ID: "", APP_PASSWORD: "", ALLOW_LAN: "",
+        TELEGRAM_BOT_TOKEN: "", TELEGRAM_CHAT_ID: "", APP_PASSWORD: "", APP_USERS: "", ALLOW_LAN: "",
       },
       reuseExistingServer: false,
       timeout: 60000,

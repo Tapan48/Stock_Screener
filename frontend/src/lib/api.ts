@@ -100,16 +100,20 @@ export interface AppSession {
   // False when no APP_PASSWORD is set: the dashboard is open.
   required: boolean;
   authenticated: boolean;
+  // Who is logged in, e.g. "mom", when login is on.
+  user?: string | null;
+  // Several people (APP_USERS) share the app, each with their own portfolio: log in with a name.
+  multi_user?: boolean;
 }
 export function fetchSession(signal?: AbortSignal): Promise<AppSession> {
   return request("/api/app-auth/session", signal);
 }
-export async function login(password: string): Promise<void> {
+export async function login(password: string, username = ""): Promise<void> {
   const response = await fetch(`${apiBaseUrl()}/api/app-auth/login`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);

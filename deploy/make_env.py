@@ -2,8 +2,10 @@
 
     python3 deploy/make_env.py --host your-name.duckdns.org
 
-Copies the Kite keys, APP_PASSWORD and Telegram settings, switches to live mode for that
+Copies the Kite keys, passwords and Telegram settings, switches to live mode for that
 HTTPS address and adds a random session secret. Copy the result to the server with scp.
+With APP_USERS=tapan,mom it copies each person's APP_PASSWORD_<NAME>, API_KEY_<NAME>,
+API_SECRET_<NAME> and TELEGRAM_CHAT_ID_<NAME>.
 """
 
 import argparse
@@ -12,8 +14,18 @@ from pathlib import Path
 import secrets
 
 ROOT = Path(__file__).resolve().parents[1]
-COPIED = ["API_KEY_TAPAN", "API_SECRET_TAPAN", "APP_PASSWORD", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]
-REQUIRED = {"API_KEY_TAPAN", "API_SECRET_TAPAN", "APP_PASSWORD"}
+SHARED = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]
+
+
+def wanted_keys(values):
+    """(keys to copy, required keys, password keys) for one person or for everyone in APP_USERS."""
+    users = [name.strip().lower() for name in values.get("APP_USERS", "").split(",") if name.strip()]
+    if not users:
+        required = ["API_KEY_TAPAN", "API_SECRET_TAPAN", "APP_PASSWORD"]
+        return required + SHARED, required, ["APP_PASSWORD"]
+    required = [f"{key}_{name.upper()}" for name in users for key in ("APP_PASSWORD", "API_KEY", "API_SECRET")]
+    optional = [f"TELEGRAM_CHAT_ID_{name.upper()}" for name in users]
+    return ["APP_USERS", *required, *optional, *SHARED], required, [f"APP_PASSWORD_{name.upper()}" for name in users]
 
 
 def read_env(path):
@@ -39,11 +51,13 @@ def main():
     if not host or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-." for c in host) or "." not in host:
         parser.error("Expected a bare hostname like my-screener.duckdns.org")
     values = read_env(args.source)
-    missing = sorted(key for key in REQUIRED if not values.get(key))
+    copied, required, passwords = wanted_keys(values)
+    missing = [key for key in required if not values.get(key)]
     if missing:
         parser.error(f"{args.source} is missing: {', '.join(missing)}")
-    if len(values["APP_PASSWORD"]) < 16:
-        parser.error("APP_PASSWORD is too short for a public server; use 16+ random characters")
+    short = [key for key in passwords if len(values[key]) < 16]
+    if short:
+        parser.error(f"Too short for a public server, use 16+ random characters: {', '.join(short)}")
 
     settings = {
         "PUBLIC_HOST": host,
@@ -51,7 +65,7 @@ def main():
         "FRONTEND_URL": f"https://{host}",
         "KITE_REDIRECT_URL": f"https://{host}/api/auth/kite/callback",
         "APP_SESSION_SECRET": secrets.token_hex(32),
-        **{key: values[key] for key in COPIED if values.get(key)},
+        **{key: values[key] for key in copied if values.get(key)},
     }
     if any(c in value for value in settings.values() for c in "'\n\r$"):
         parser.error("A setting contains a quote, newline or '$'; change it and try again")

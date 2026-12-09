@@ -44,3 +44,6 @@ Thumbs.db
 
 # Password-login signing secret (generated on first use)
 .app-session-secret
+
+# Per-person watchlists and Kite sessions (APP_USERS)
+accounts/

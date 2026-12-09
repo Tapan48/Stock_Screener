@@ -19,15 +19,18 @@ test("password login guards the dashboard, API and live updates", async ({ page,
   await page.goto("/stock/SBIN");
   await expect(page).toHaveURL(/\/login$/);
 
-  await page.getByLabel("Dashboard password").fill("wrong-pass");
+  // Two people share this app, so the login asks for a name too.
+  await page.getByLabel("Name").fill("tapan");
+  await page.getByLabel("Dashboard password").fill("mom-pass");
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Wrong password." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Wrong name or password." })).toBeVisible();
 
   await page.getByLabel("Dashboard password").fill("test-pass");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page).toHaveURL(/\/$/);
   const watchlist = page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: /^Watchlist/ }) });
   await expect(watchlist.getByRole("radio", { name: "All (7)", exact: true })).toBeVisible();
+  await expect(page.getByText("Logged in as")).toContainText("tapan");
   // Live updates connect with the session cookie: no connection warning.
   await expect(page.getByText(/connection (lost|unavailable)/i)).toHaveCount(0);
   // The cookie is httpOnly, so page scripts can't read it.
@@ -41,4 +44,34 @@ test("password login guards the dashboard, API and live updates", async ({ page,
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
   expect(errors).toEqual([]);
+});
+
+test("each person sees only their own portfolio", async ({ browser, playwright }) => {
+  // Mom removes a stock from her watchlist through the API, as her dashboard would.
+  const momApi = await playwright.request.newContext({ baseURL: api });
+  expect((await momApi.post("/api/app-auth/login", { data: { username: "mom", password: "mom-pass" } })).status()).toBe(204);
+  expect((await momApi.delete("/api/watchlist/TCS")).status()).toBe(204);
+
+  const logIn = async (name: string, password: string) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto("/login");
+    await page.getByLabel("Name").fill(name);
+    await page.getByLabel("Dashboard password").fill(password);
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    return { context, watchlist: page.locator("[data-slot=card]", { has: page.getByRole("heading", { name: /^Watchlist/ }) }) };
+  };
+
+  const mom = await logIn("Mom", "mom-pass");
+  await expect(mom.watchlist.getByRole("radio", { name: "All (6)", exact: true })).toBeVisible();
+  await expect(mom.watchlist.getByRole("link", { name: "TCS", exact: true })).toHaveCount(0);
+
+  // Tapan's watchlist is untouched.
+  const tapan = await logIn("tapan", "test-pass");
+  await expect(tapan.watchlist.getByRole("radio", { name: "All (7)", exact: true })).toBeVisible();
+
+  // Put Mom's watchlist back so the test can run again.
+  expect((await momApi.post("/api/watchlist", { data: { symbol: "TCS" } })).status()).toBe(201);
+  await Promise.all([mom.context.close(), tapan.context.close(), momApi.dispose()]);
 });

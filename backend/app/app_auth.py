@@ -1,9 +1,9 @@
-"""Single-user password login for the dashboard.
+"""Password login for the dashboard: one person, or several people who each see their own portfolio.
 
-Off unless APP_PASSWORD is set. When on, every /api route and WebSocket needs the session
-cookie that POST /api/app-auth/login sets. The cookie holds only an expiry and a signature:
-    <expiry unix seconds>.<HMAC-SHA256(secret + password, expiry)>
-so nothing is stored per session, and changing APP_PASSWORD logs out every device.
+Off unless a password is set. When on, every /api route and WebSocket needs the session cookie
+that POST /api/app-auth/login sets. The cookie holds only the user, an expiry and a signature:
+    <user>.<expiry unix seconds>.<HMAC-SHA256(secret + that user's password, "user|expiry")>
+so nothing is stored per session, and changing a user's password logs out only that user's devices.
 """
 import asyncio
 from collections import defaultdict, deque
@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import os
 from pathlib import Path
+import re
 import secrets
 import time
 
@@ -26,6 +27,7 @@ OPEN_PATHS = {f"{PREFIX}/login", f"{PREFIX}/session"}
 MAX_FAILURES = 5
 FAILURE_WINDOW = 15 * 60
 FAILURE_DELAY = 1.0
+USERNAME = re.compile(r"^[a-z0-9_-]{1,32}$")
 
 
 def load_secret(value, path):
@@ -49,12 +51,27 @@ def load_secret(value, path):
 
 
 class LoginBody(BaseModel):
+    # Optional when there is only one user.
+    username: str = ""
     password: str
 
 
+def _digest(text):
+    return hashlib.sha256(text.encode()).digest()
+
+
 class AppAuth:
-    def __init__(self, password, secret=None, secret_path=None, days=30, secure=False, clock=time.time):
-        self.password = (password or "").strip()
+    """`users` is {name: password}, or a single password string for the one-user setup."""
+
+    def __init__(self, users, secret=None, secret_path=None, days=30, secure=False, clock=time.time,
+                 default_user="tapan"):
+        if not isinstance(users, dict):
+            users = {default_user: users}
+        self.users = {name: (password or "").strip() for name, password in users.items()}
+        for name in self.users:
+            if not USERNAME.match(name):
+                raise ValueError(f"Invalid user name {name!r}: use lowercase letters, digits, - or _")
+        self.default_user = next(iter(self.users))
         self._secret_value = secret
         self._secret_path = secret_path
         self._secret = None
@@ -65,36 +82,66 @@ class AppAuth:
 
     @property
     def enabled(self):
-        return bool(self.password)
+        return any(self.users.values())
 
-    def _key(self):
+    @property
+    def multi_user(self):
+        return len(self.users) > 1
+
+    @property
+    def password(self):
+        """The single user's password (kept for the one-user setup and its tests)."""
+        return self.users[self.default_user]
+
+    @password.setter
+    def password(self, value):
+        self.users[self.default_user] = (value or "").strip()
+
+    def _key(self, user):
         if self._secret is None:
             self._secret = load_secret(self._secret_value, self._secret_path)
-        return self._secret + b"\0" + self.password.encode()
+        return self._secret + b"\0" + self.users[user].encode()
 
-    def _sign(self, expiry):
-        return hmac.new(self._key(), str(expiry).encode(), hashlib.sha256).hexdigest()
+    def _sign(self, user, expiry):
+        return hmac.new(self._key(user), f"{user}|{expiry}".encode(), hashlib.sha256).hexdigest()
 
-    def issue(self):
+    def issue(self, user=None):
+        user = user or self.default_user
         expiry = int(self.clock()) + self.max_age
-        return f"{expiry}.{self._sign(expiry)}"
+        return f"{user}.{expiry}.{self._sign(user, expiry)}"
+
+    def user_of(self, token):
+        """The user a session cookie belongs to, or None if it is missing, forged or expired."""
+        if not self.enabled or not token or token.count(".") != 2:
+            return None
+        user, expiry, signature = token.split(".")
+        if not self.users.get(user) or not expiry.isdigit() or int(expiry) <= self.clock():
+            return None
+        return user if hmac.compare_digest(signature, self._sign(user, int(expiry))) else None
 
     def valid(self, token):
-        if not self.enabled or not token or token.count(".") != 1:
-            return False
-        expiry, signature = token.split(".")
-        if not expiry.isdigit() or int(expiry) <= self.clock():
-            return False
-        return hmac.compare_digest(signature, self._sign(int(expiry)))
+        return self.user_of(token) is not None
+
+    def user(self, connection):
+        """Who is asking: the default user when login is off, else the cookie's user (or None)."""
+        if not self.enabled:
+            return self.default_user
+        return self.user_of(connection.cookies.get(COOKIE))
 
     def authenticated(self, connection):
         """True when no login is needed or the request carries a valid session cookie."""
-        return not self.enabled or self.valid(connection.cookies.get(COOKIE))
+        return self.user(connection) is not None
+
+    def check(self, username, attempt):
+        """The user these credentials belong to, or None. Takes the same time whether or not the name exists."""
+        name = (username or "").strip().lower() or (self.default_user if not self.multi_user else "")
+        password = self.users.get(name) or ""
+        # Compare fixed-length digests so the time taken doesn't hint at the password's length.
+        matches = hmac.compare_digest(_digest(attempt), _digest(password or secrets.token_hex(16)))
+        return name if matches and password else None
 
     def password_matches(self, attempt):
-        # Compare fixed-length digests so the time taken doesn't hint at the password's length.
-        digest = lambda text: hashlib.sha256(text.encode()).digest()
-        return hmac.compare_digest(digest(attempt), digest(self.password))
+        return self.check("", attempt) is not None
 
     def retry_after(self, client):
         """Seconds until this client may try again, or 0."""
@@ -110,7 +157,14 @@ class AppAuth:
 
         @router.get("/session")
         async def session(request: Request):
-            return {"required": self.enabled, "authenticated": self.authenticated(request)}
+            user = self.user(request)
+            return {
+                "required": self.enabled,
+                "authenticated": user is not None,
+                "user": user if self.enabled else None,
+                # The login page asks for a name only when there is more than one person.
+                "multi_user": self.multi_user,
+            }
 
         @router.post("/login", status_code=204)
         async def login(body: LoginBody, request: Request):
@@ -124,13 +178,15 @@ class AppAuth:
                     {"detail": f"Too many wrong passwords. Try again in {minutes} min."},
                     status_code=429, headers={"Retry-After": str(wait)},
                 )
-            if not self.password_matches(body.password):
+            user = self.check(body.username, body.password)
+            if user is None:
                 self.failures[client].append(self.clock())
                 await asyncio.sleep(FAILURE_DELAY)
-                return JSONResponse({"detail": "Wrong password."}, status_code=401)
+                detail = "Wrong name or password." if self.multi_user else "Wrong password."
+                return JSONResponse({"detail": detail}, status_code=401)
             self.failures.pop(client, None)
             response = Response(status_code=204)
-            response.set_cookie(COOKIE, self.issue(), max_age=self.max_age, httponly=True,
+            response.set_cookie(COOKIE, self.issue(user), max_age=self.max_age, httponly=True,
                                 secure=self.secure, samesite="lax", path="/")
             return response
 

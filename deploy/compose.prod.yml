@@ -25,6 +25,7 @@ services:
     environment:
       WATCHLIST_FILE: /data/watchlist.json
       KITE_SESSION_FILE: /data/.kite-session.json
+      DATA_DIR: /data
       HOME: /tmp
       XDG_CACHE_HOME: /tmp/cache
     tmpfs:

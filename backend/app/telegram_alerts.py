@@ -58,9 +58,9 @@ class SignalWatch:
         ]
 
 
-def format_message(alerts, dashboard_url=""):
-    """Plain text, so symbols and reasons never need escaping."""
-    lines = ["🔔 Stock signal alert"]
+def format_message(alerts, dashboard_url="", account=""):
+    """Plain text, so symbols and reasons never need escaping. `account` names whose portfolio it is."""
+    lines = [f"🔔 Stock signal alert · {account}" if account else "🔔 Stock signal alert"]
     for alert in alerts:
         icon = "🔴" if alert["label"] == "SELL" else "🟢"
         lines += [
@@ -110,12 +110,12 @@ class TelegramBot:
             "link_preview_options": {"is_disabled": True},
         })
 
-    def send_alerts(self, alerts, dashboard_url=""):
+    def send_alerts(self, alerts, dashboard_url="", account=""):
         """One message per batch of alerts. Returns True if every message went out."""
         delivered = True
         for start in range(0, len(alerts), ALERTS_PER_MESSAGE):
             try:
-                self.send(format_message(alerts[start:start + ALERTS_PER_MESSAGE], dashboard_url))
+                self.send(format_message(alerts[start:start + ALERTS_PER_MESSAGE], dashboard_url, account))
             except RuntimeError as exc:
                 print(f"Telegram alert not sent: {exc}")
                 delivered = False

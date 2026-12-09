@@ -115,6 +115,11 @@ export function KiteConnection({ children }: { children: React.ReactNode }) {
                 {status.connected || status.status === "expired" ? "Reconnect Kite" : "Connect Kite"}
               </a>
             )}
+            {session?.multi_user && session.user && (
+              <span className="text-sm text-muted-foreground">
+                Logged in as <span className="font-medium text-foreground capitalize">{session.user}</span>
+              </span>
+            )}
             {session?.required && (
               <button
                 type="button"

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -69,7 +69,8 @@ class AppAuthTests(unittest.TestCase):
     def test_off_without_password_leaves_everything_open(self):
         client = TestClient(make_app(AppAuth("")))
         self.assertEqual(client.get("/api/stocks/signals").status_code, 200)
-        self.assertEqual(client.get("/api/app-auth/session").json(), {"required": False, "authenticated": True})
+        self.assertEqual(client.get("/api/app-auth/session").json(),
+                         {"required": False, "authenticated": True, "user": None, "multi_user": False})
         with client.websocket_connect("/ws/live") as ws:
             self.assertEqual(ws.receive_json(), {"type": "initial_data"})
 
@@ -85,7 +86,8 @@ class AppAuthTests(unittest.TestCase):
                 ws.receive_json()
         self.assertEqual(closed.exception.code, 1008)
         # Open: the session check, the login and paths outside /api.
-        self.assertEqual(self.client.get("/api/app-auth/session").json(), {"required": True, "authenticated": False})
+        self.assertEqual(self.client.get("/api/app-auth/session").json(),
+                         {"required": True, "authenticated": False, "user": None, "multi_user": False})
         self.assertEqual(self.client.get("/health").status_code, 200)
         self.assertEqual(self.client.options("/api/stocks/signals", headers={
             "origin": ORIGIN, "access-control-request-method": "GET"}).status_code, 200)
@@ -109,10 +111,11 @@ class AppAuthTests(unittest.TestCase):
     def test_tampered_expired_and_old_password_cookies_are_rejected(self):
         token = self.auth.issue()
         self.assertTrue(self.auth.valid(token))
-        expiry, signature = token.split(".")
-        self.assertFalse(self.auth.valid(f"{int(expiry) + 1}.{signature}"))
-        self.assertFalse(self.auth.valid(f"{expiry}.{'0' * len(signature)}"))
-        for junk in ("", "abc", "1.2.3", "x.y"):
+        user, expiry, signature = token.split(".")
+        self.assertEqual(user, "tapan")
+        self.assertFalse(self.auth.valid(f"{user}.{int(expiry) + 1}.{signature}"))
+        self.assertFalse(self.auth.valid(f"{user}.{expiry}.{'0' * len(signature)}"))
+        for junk in ("", "abc", "1.2", "x.y", "a.b.c.d", f"{expiry}.{signature}"):
             self.assertFalse(self.auth.valid(junk))
         self.clock.now += 30 * 86400 + 1
         self.assertFalse(self.auth.valid(token))
@@ -144,6 +147,64 @@ class AppAuthTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(load_secret("", path), first)
             self.assertEqual(load_secret(" from-env ", path), b"from-env")
+
+
+class MultiUserTests(unittest.TestCase):
+    """Two people, one login page: each name has its own password and its own session."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.auth = AppAuth({"tapan": "tapan-pass", "mom": "mom-pass"}, secret="s3cret", clock=self.clock)
+        self.app = make_app(self.auth)
+
+        @self.app.get("/api/whoami")
+        async def whoami(request: Request):
+            return {"user": self.auth.user(request)}
+
+        self.client = TestClient(self.app)
+        patcher = patch.object(app_auth, "FAILURE_DELAY", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def login(self, username, password, client=None):
+        return (client or self.client).post("/api/app-auth/login", json={"username": username, "password": password})
+
+    def test_each_name_needs_its_own_password(self):
+        self.assertTrue(self.auth.multi_user)
+        session = self.client.get("/api/app-auth/session").json()
+        self.assertEqual(session, {"required": True, "authenticated": False, "user": None, "multi_user": True})
+        # Someone else's password, an unknown name, or no name at all is refused alike.
+        for username, password in (("tapan", "mom-pass"), ("mom", "tapan-pass"), ("dad", "tapan-pass"), ("", "tapan-pass")):
+            response = self.login(username, password)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json(), {"detail": "Wrong name or password."})
+            self.client.cookies.clear()
+            self.auth.failures.clear()
+        # Names are not case sensitive.
+        self.assertEqual(self.login(" Mom ", "mom-pass").status_code, 204)
+        self.assertEqual(self.client.get("/api/whoami").json(), {"user": "mom"})
+        self.assertEqual(self.client.get("/api/app-auth/session").json()["user"], "mom")
+
+    def test_sessions_are_separate(self):
+        tapan, mom = TestClient(self.app), TestClient(self.app)
+        self.assertEqual(self.login("tapan", "tapan-pass", tapan).status_code, 204)
+        self.assertEqual(self.login("mom", "mom-pass", mom).status_code, 204)
+        self.assertEqual(tapan.get("/api/whoami").json(), {"user": "tapan"})
+        self.assertEqual(mom.get("/api/whoami").json(), {"user": "mom"})
+        # A cookie can't be relabelled as the other person: the signature covers the name.
+        user, expiry, signature = tapan.cookies[COOKIE].split(".")
+        self.assertIsNone(self.auth.user_of(f"mom.{expiry}.{signature}"))
+        # Changing one person's password logs out only that person.
+        self.auth.users["mom"] = "new-mom-pass"
+        self.assertEqual(mom.get("/api/stocks/signals").status_code, 401)
+        self.assertEqual(tapan.get("/api/stocks/signals").status_code, 200)
+
+    def test_a_person_without_a_password_cannot_log_in(self):
+        auth = AppAuth({"tapan": "tapan-pass", "mom": ""}, secret="s3cret", clock=self.clock)
+        self.assertIsNone(auth.check("mom", ""))
+        self.assertIsNone(auth.user_of(f"mom.{int(self.clock()) + 60}.{'0' * 64}"))
+        with self.assertRaises(ValueError):
+            AppAuth({"Bad Name": "x"})
 
 
 if __name__ == "__main__":

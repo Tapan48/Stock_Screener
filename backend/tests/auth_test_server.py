@@ -14,13 +14,16 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 _fixture_dir = tempfile.TemporaryDirectory(prefix="stock-screener-auth-test-")
 # Never read or write the developer's saved watchlist: start from the default list.
 os.environ["WATCHLIST_FILE"] = str(Path(_fixture_dir.name) / "watchlist.json")
+# One person, whatever the developer's .env says.
+os.environ["APP_USERS"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import main
 
 _catalogue = json.loads((main.APP_DIR / "demo_instruments.json").read_text())
 main.APP_DIR = Path(_fixture_dir.name)
-main.auth.path = main.APP_DIR / ".kite-session.json"
+account = main.DEFAULT_ACCOUNT
+account.auth.path = main.APP_DIR / ".kite-session.json"
 
 
 class FakeKite:
@@ -62,9 +65,9 @@ class FakeTicker:
         pass
 
 
-main.auth._client = FakeKite
+account.auth._client = FakeKite
 main.KiteTicker = FakeTicker
-main.start_kite_ticker = lambda: None
+main.Account.start_kite_ticker = lambda self: None
 # Fail loudly if any test accidentally attempts a real broker connection.
 socket.socket.connect = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Unexpected outbound connection"))
 app = main.app
@@ -73,23 +76,23 @@ app = main.app
 @app.get("/fake-kite/login")
 async def fake_login(request: Request):
     state = parse_qs(request.query_params["redirect_params"])["state"][0]
-    approved = main.auth.callback_url + "?" + urlencode({"state": state, "status": "success", "request_token": "approved-test-request"})
-    denied = main.auth.callback_url + "?" + urlencode({"state": state, "status": "cancelled"})
+    approved = account.auth.callback_url + "?" + urlencode({"state": state, "status": "success", "request_token": "approved-test-request"})
+    denied = account.auth.callback_url + "?" + urlencode({"state": state, "status": "cancelled"})
     return HTMLResponse(f'<h1>Fake Kite login for tests</h1><a href="{approved}">Approve test login</a><a href="{denied}">Cancel test login</a>')
 
 
 @app.post("/test/expire")
 async def expire():
-    async with main.auth.lock:
-        await main.auth._expire()
+    async with account.auth.lock:
+        await account.auth._expire()
     return {"expired": True}
 
 
 @app.post("/test/restore")
 async def restore():
-    async with main.auth.lock:
-        await main.stop_live_session()
-        main.auth.client = None
-        main.auth.ready = False
-    await main.auth.restore()
-    return {"restored": main.auth.connected}
+    async with account.auth.lock:
+        await account.stop_live_session()
+        account.auth.client = None
+        account.auth.ready = False
+    await account.auth.restore()
+    return {"restored": account.auth.connected}
